@@ -29,6 +29,21 @@ def _add_months(d, n, day=None):
     return date(year, month, day)
 
 
+def _next_dia_date(base, dia_cobro):
+    """First dia_cobro-anchored date strictly after `base`.
+
+    Used to compute the next pending cuota of a recurrente plan. Anchoring to the
+    plan's billing day (not to base.day) avoids drift, and taking max(fecha_pago,
+    fecha_programada) as base handles both early payments (don't re-create a cuota
+    in the same month) and stale catch-up (a cuota stuck months behind jumps to the
+    current/upcoming period instead of advancing one stale month at a time).
+    """
+    cand = _add_months(base, 0, day=dia_cobro)
+    if cand <= base:
+        cand = _add_months(base, 1, day=dia_cobro)
+    return cand
+
+
 def db_mtime():
     """Current mtime of the DB file — used as the cache key for @st.cache_data loaders
     so they re-query after any write, including ones from external processes
@@ -207,17 +222,17 @@ def marcar_cuota_pagada(cuota_id, plan_id, plan_nombre, plan_tipo,
                          num_cuota, num_cuotas, monto_cuota,
                          fecha_pago, fecha_programada,
                          categoria_id, tipo_abono_id, clasificacion, quien,
-                         crear_transaccion=True):
+                         crear_transaccion=True, transaccion_id=None):
     """Mark the cuota as paid and, by default, create its transaction.
 
     Signs the monto based on clasificacion: income plans (e.g. "Ingreso Recurrente")
     record a positive amount; expense plans record negative.  The cuota row is then
-    stamped with the actual payment date and the new transaction's ID so we can trace
+    stamped with the actual payment date and the transaction's ID so we can trace
     back from the plan to the exact transaction that paid it.
 
-    crear_transaccion=False skips the INSERT — for payments the user already logged
-    manually or via an external script, so this only advances the cuota without
-    creating a duplicate transaction.
+    crear_transaccion=False skips the INSERT — for payments already logged manually,
+    via an external script, or detected by match_recurrentes.py. Pass transaccion_id
+    to link the cuota to that existing transaction (None leaves the cuota unlinked).
 
     For recurrente plans, after marking the cuota paid the next month's cuota is
     inserted here — keeping exactly one pending row alive per active recurrente plan.
@@ -229,7 +244,6 @@ def marcar_cuota_pagada(cuota_id, plan_id, plan_nombre, plan_tipo,
     monto = abs(monto_cuota) if clasificacion in CLASIFICACION_INGRESO else -abs(monto_cuota)
     with _db() as conn:
         cur = conn.cursor()
-        transaccion_id = None
         if crear_transaccion:
             cur.execute("""
                 INSERT INTO transacciones
@@ -243,14 +257,16 @@ def marcar_cuota_pagada(cuota_id, plan_id, plan_nombre, plan_tipo,
             (str(fecha_pago), transaccion_id, cuota_id),
         )
         if plan_tipo == TIPO_RECURRENTE:
-            # Anchor the next cuota to the plan's dia_cobro instead of chaining from the
-            # previous (possibly clamped) date: a plan that bills on the 31st pays Feb 28,
-            # and must return to Mar 31 rather than drift to the 28th forever.
+            # Next cuota: first dia_cobro-anchored date strictly after
+            # max(fecha_pago, fecha_programada). The max() avoids re-creating a cuota
+            # in the same month when paying early, and lets a stale plan catch up to
+            # the current period instead of advancing one stale month at a time.
             dia_cobro = cur.execute(
                 "SELECT dia_cobro FROM planes_pago WHERE id=?", (plan_id,)
             ).fetchone()[0]
-            next_fecha = _add_months(date.fromisoformat(str(fecha_programada)[:10]), 1,
-                                     day=dia_cobro)
+            base = max(date.fromisoformat(str(fecha_pago)[:10]),
+                       date.fromisoformat(str(fecha_programada)[:10]))
+            next_fecha = _next_dia_date(base, dia_cobro)
             cur.execute(
                 "INSERT INTO cuotas_pago (plan_id, num_cuota, fecha_programada) VALUES (?,?,?)",
                 (plan_id, num_cuota + 1, str(next_fecha)),
