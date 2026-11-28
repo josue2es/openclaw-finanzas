@@ -1,7 +1,8 @@
 __pycache__/
 *.pyc
 *.pyo
-.streamlit/secrets.toml
+.env
+.nicegui/
 finanzas.db
 *.db
 *.log

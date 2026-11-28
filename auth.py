@@ -1,60 +1,136 @@
 import hmac
 import logging
-import streamlit as st
-from config import CSS
+import os
 
-_LOG_CONFIG = dict(
-    level=logging.WARNING,
-    format='%(asctime)s %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S',
-)
-try:
-    logging.basicConfig(filename='/var/log/finanzas-auth.log', **_LOG_CONFIG)
-except OSError:
-    # Can't write to /var/log (e.g. non-root deploy) — fall back to stderr
-    # instead of crashing the whole app at import time.
-    logging.basicConfig(**_LOG_CONFIG)
+from fastapi import Request
+from nicegui import app, ui
+
+from config import BRAND_GOLD, BRAND_TEAL
+
+_auth_logger = logging.getLogger("finanzas.auth")
+_auth_logger.setLevel(logging.WARNING)
+_auth_logger.propagate = False
+
+if not _auth_logger.handlers:
+    _formatter = logging.Formatter("%(asctime)s %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
+    try:
+        _handler: logging.Handler = logging.FileHandler("/var/log/finanzas-auth.log")
+    except OSError:
+        # Can't write to /var/log (e.g. non-root deploy) — fall back to stderr
+        # instead of crashing the whole app at import time.
+        _handler = logging.StreamHandler()
+    _handler.setFormatter(_formatter)
+    _auth_logger.addHandler(_handler)
 
 
-def _get_client_ip() -> str:
+def _get_client_ip(request: Request | None = None) -> str:
     """Extract the real client IP from request headers for fail2ban logging.
 
     Priority: X-Forwarded-For (nginx/proxy sets this) → X-Real-Ip (alternative proxy header)
-    → "unknown" (direct Streamlit without a reverse proxy).
+    → direct ASGI client host → "unknown".
     X-Forwarded-For can contain a comma-separated chain when there are multiple proxies;
     we take the first entry, which is the original client.
-    The outer try/except guards against Streamlit versions where st.context is unavailable.
     """
     try:
-        headers = st.context.headers
-        return (headers.get("X-Forwarded-For") or headers.get("X-Real-Ip") or "unknown").split(",")[0].strip()
+        if request is not None:
+            headers = request.headers
+            forwarded = headers.get("x-forwarded-for") or headers.get("x-real-ip")
+            if forwarded:
+                return forwarded.split(",")[0].strip()
+            if request.client and request.client.host:
+                return request.client.host
     except Exception:
-        return "unknown"
+        pass
+    return "unknown"
 
 
-def check_auth() -> bool:
-    if st.session_state.get("authenticated"):
-        return True
+def get_configured_password() -> str:
+    """Read the dashboard password from FINANZAS_PASSWORD (.env or environment)."""
+    return os.environ.get("FINANZAS_PASSWORD", "")
 
-    st.markdown(CSS, unsafe_allow_html=True)
-    _, col, _ = st.columns([1, 1.2, 1])
-    with col:
-        st.markdown("""
-        <div class="login-card">
-            <div class="login-title">💰 Finanzas</div>
-            <div class="login-sub">Panel de control personal</div>
-        </div>
-        """, unsafe_allow_html=True)
-        st.markdown("<br>", unsafe_allow_html=True)
-        password = st.text_input("Contraseña", type="password", key="pwd_input",
-                                  placeholder="Ingresa tu contraseña")
-        if st.button("Entrar →", width="stretch"):
-            # compare_digest is constant-time, so response timing leaks nothing
-            # about how many leading characters of the guess were correct.
-            if hmac.compare_digest(password.encode(), str(st.secrets["password"]).encode()):
-                st.session_state["authenticated"] = True
-                st.rerun()
-            else:
-                logging.warning(f'Authentication failure from {_get_client_ip()}')
-                st.error("Contraseña incorrecta.")
-    return False
+
+def verify_password(candidate: str) -> bool:
+    """Constant-time password check using hmac.compare_digest."""
+    expected = get_configured_password()
+    if not expected:
+        return False
+    return hmac.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
+
+
+def is_authenticated() -> bool:
+    return bool(app.storage.user.get("authenticated", False))
+
+
+def logout():
+    app.storage.user["authenticated"] = False
+    ui.navigate.to("/login")
+
+
+def render_login_page(request: Request | None = None):
+    """Render a Lunch Money-inspired centered login page."""
+    client_ip = _get_client_ip(request)
+    configured = bool(get_configured_password())
+
+    with ui.column().classes("w-full min-h-screen items-center justify-center px-4 py-10"):
+        with ui.card().classes("lm-card w-full max-w-md p-8 gap-0"):
+            # Brand header
+            with ui.column().classes("w-full items-center text-center mb-6 gap-2"):
+                with ui.element("div").classes(
+                    "w-14 h-14 rounded-2xl flex items-center justify-center shadow-sm mb-1"
+                ).style(f"background: linear-gradient(135deg, {BRAND_GOLD}, #F59E0B);"):
+                    ui.icon("account_balance_wallet", size="28px").style("color: #1F2933;")
+                ui.label("Finanzas").classes("text-2xl font-extrabold tracking-tight")
+                ui.label("Panel de control personal").classes("text-sm").style("color: var(--lm-muted);")
+
+            if not configured:
+                with ui.row().classes(
+                    "w-full items-start gap-2 p-3 rounded-xl mb-5 text-xs"
+                ).style("background: var(--lm-expense-soft); color: var(--lm-expense);"):
+                    ui.icon("warning_amber", size="18px").classes("mt-0.5 shrink-0")
+                    ui.label(
+                        "FINANZAS_PASSWORD no está configurada. "
+                        "Define la variable de entorno o crea un archivo .env para iniciar sesión."
+                    )
+
+            error_label = ui.label("").classes("text-xs font-medium mb-2 hidden").style(
+                "color: var(--lm-expense);"
+            )
+
+            pwd_input = (
+                ui.input(
+                    label="Contraseña",
+                    placeholder="Ingresa tu contraseña",
+                    password=True,
+                    password_toggle_button=True,
+                )
+                .props("outlined autofocus")
+                .classes("w-full mb-4")
+            )
+
+            def attempt_login():
+                if not configured:
+                    ui.notify("Configura FINANZAS_PASSWORD antes de continuar.", type="negative")
+                    return
+                if verify_password(pwd_input.value or ""):
+                    app.storage.user["authenticated"] = True
+                    ui.navigate.to("/")
+                else:
+                    _auth_logger.warning(f"Authentication failure from {client_ip}")
+                    error_label.text = "Contraseña incorrecta. Intenta de nuevo."
+                    error_label.classes(remove="hidden")
+                    pwd_input.value = ""
+                    ui.notify("Contraseña incorrecta.", type="negative", position="top")
+
+            pwd_input.on("keydown.enter", lambda _: attempt_login())
+
+            ui.button("Entrar", icon="arrow_forward", on_click=attempt_login).props(
+                "unelevated no-caps"
+            ).classes("w-full py-2.5 text-sm font-semibold rounded-xl").style(
+                f"background-color: {BRAND_TEAL}; color: white;"
+            )
+
+            with ui.row().classes("w-full items-center justify-center gap-1.5 mt-6"):
+                ui.icon("lock", size="14px").style("color: var(--lm-muted);")
+                ui.label("Acceso protegido · OpenClaw Finanzas").classes("text-xs").style(
+                    "color: var(--lm-muted);"
+                )

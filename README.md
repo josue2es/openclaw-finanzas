@@ -1,25 +1,26 @@
 # openclaw-finanzas
 
-A personal finance dashboard built on **Streamlit + SQLite**, designed to run alongside an [OpenClaw](https://openclaw.dev) instance on the same server. Track income, expenses, installment plans, recurring subscriptions, and savings — all from a clean, password-protected web UI.
+A personal finance dashboard built on **NiceGUI + SQLite**, designed to run alongside an [OpenClaw](https://openclaw.dev) instance on the same server. Track income, expenses, installment plans, recurring subscriptions, and savings — all from a clean, Lunch Money-inspired, password-protected web UI with light and dark modes.
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Streamlit](https://img.shields.io/badge/streamlit-1.30%2B-red)
+![NiceGUI](https://img.shields.io/badge/nicegui-3.3%2B-44958C)
 ![SQLite](https://img.shields.io/badge/database-sqlite-lightgrey)
 
 ---
 
 ## Features
 
-| Tab | What you get |
+| View | What you get |
 |---|---|
-| 📊 **Resumen** | Monthly KPIs (income, expenses, cash balance, card balance) with vs-prior-month deltas + 6 charts |
-| 📋 **Transacciones** | Add / edit / delete entries; full-text search; filter by person, category, payment method, amount |
-| 🔄 **Recurrentes** | Installment plans (plazo fijo) and perpetual subscriptions with optional auto-pay via cron |
-| 🏦 **Ahorros** | Savings account balances with bar and donut charts |
+| 📊 **Resumen** | Monthly KPIs (income, expenses, cash balance, card balance) with vs-prior-month deltas + 6 interactive charts |
+| 📋 **Transacciones** | Add / edit / delete entries via modals and inline actions; multi-row bulk delete; full-text search; filter by person, category, payment method, amount |
+| 🔄 **Recurrentes** | Installment plans (`plazo_fijo`) with progress bars and perpetual subscriptions (`recurrente`) with optional auto-pay via cron |
+| 🏦 **Ahorros** | Savings overview, per-account cards, bar & donut charts, and sortable table |
 
 **Also:**
+- Light mode by default (inspired by Lunch Money's clean teal & gold aesthetic) with a **Dark Mode** toggle persisted per user
 - Cash vs card split across all KPIs
-- Amounts are sign-aware: expenses are negative, income positive — charts handle this automatically
+- Amounts are sign-aware: expenses are negative, income positive — charts and forms handle this automatically
 - Auth failure logging compatible with fail2ban
 
 ---
@@ -28,7 +29,7 @@ A personal finance dashboard built on **Streamlit + SQLite**, designed to run al
 
 - Python 3.10+
 - An OpenClaw installation (provides the workspace directory)
-- Dependencies: `pip install streamlit pandas plotly`
+- Dependencies: `pip install -r requirements.txt` (`nicegui`, `pandas`, `plotly`, `python-dotenv`)
 
 ---
 
@@ -38,7 +39,9 @@ A personal finance dashboard built on **Streamlit + SQLite**, designed to run al
 
 ```bash
 git clone https://github.com/josue2es/openclaw-finanzas.git \
-  ~/.openclaw/workspace/scripts/finanzas_streamlit
+  ~/.openclaw/workspace/scripts/openclaw-finanzas
+cd ~/.openclaw/workspace/scripts/openclaw-finanzas
+pip install -r requirements.txt
 ```
 
 ### 2. Initialize the database
@@ -53,32 +56,28 @@ This creates the database at `~/.openclaw/workspace/finanzas.db` — right insid
 
 The `planes_pago` and `cuotas_pago` tables are created automatically on first dashboard launch.
 
-### 3. Configure the DB path
+### 3. Configure environment variables (`.env`)
 
-Edit `config.py`:
-
-```python
-DB_PATH = Path("/home/YOUR_USER/.openclaw/workspace/finanzas.db")
-```
-
-### 4. Set the password
+Copy `.env.example` to `.env` and set your password (and optionally the DB path / port):
 
 ```bash
-mkdir -p ~/.openclaw/workspace/scripts/finanzas_streamlit/.streamlit
-cat > ~/.openclaw/workspace/scripts/finanzas_streamlit/.streamlit/secrets.toml << 'EOF'
-password = "your-password-here"
+cp .env.example .env
+cat > .env << 'EOF'
+FINANZAS_PASSWORD=your-password-here
+FINANZAS_DB_PATH=/home/YOUR_USER/.openclaw/workspace/finanzas.db
+FINANZAS_PORT=8501
+FINANZAS_STORAGE_SECRET=replace-with-a-long-random-string
 EOF
-chmod 600 ~/.openclaw/workspace/scripts/finanzas_streamlit/.streamlit/secrets.toml
+chmod 600 .env
 ```
 
-### 5. Run
+### 4. Run
 
 ```bash
-cd ~/.openclaw/workspace/scripts/finanzas_streamlit
-streamlit run streamlit_app.py --server.headless true
+python3 app.py
 ```
 
-Dashboard available at `http://your-server:8501`.
+Dashboard available at `http://your-server:8501` (or the port set in `FINANZAS_PORT`).
 
 ---
 
@@ -88,13 +87,14 @@ Create `/etc/systemd/system/finanzas.service`:
 
 ```ini
 [Unit]
-Description=Finanzas Dashboard (Streamlit)
+Description=Finanzas Dashboard (NiceGUI)
 After=network.target
 
 [Service]
 User=YOUR_USER
-WorkingDirectory=/home/YOUR_USER/.openclaw/workspace/scripts/finanzas_streamlit
-ExecStart=/home/YOUR_USER/.local/bin/streamlit run streamlit_app.py --server.headless true
+WorkingDirectory=/home/YOUR_USER/.openclaw/workspace/scripts/openclaw-finanzas
+EnvironmentFile=/home/YOUR_USER/.openclaw/workspace/scripts/openclaw-finanzas/.env
+ExecStart=/usr/bin/python3 app.py
 Restart=on-failure
 RestartSec=5
 
@@ -144,18 +144,18 @@ sudo systemctl restart fail2ban
 fail2ban-client status finanzas
 ```
 
-> **IP resolution note:** If Streamlit runs without a reverse proxy, failed logins may be logged with IP `unknown`. Put nginx in front and pass `X-Forwarded-For` to resolve real client IPs.
+> **IP resolution note:** If running behind nginx, pass `X-Forwarded-For` or `X-Real-Ip` so fail2ban receives the real client IP. Direct connections fall back to the ASGI client host.
 
 ---
 
 ## Recurring payments & auto-pay (cron)
 
-In the **Recurrentes** tab you can create two types of plans:
+In the **Recurrentes** view you can create two types of plans:
 
 - **Plazo fijo** — a purchase split over N months (e.g. a 12-month appliance installment)
 - **Recurrente** — a perpetual subscription that auto-renews each month when paid
 
-Checking **🤖 Auto-pago** on a recurrente plan lets a cron job register the payment silently each month without needing to open the dashboard.
+Checking **Auto-pago** on a recurrente plan lets a cron job register the payment silently each month without needing to open the dashboard.
 
 Set up the cron job to call your OpenClaw auto-payment script daily — it reads all active `recurrente` plans with `auto_pago = 1` and marks the current month's cuota as paid when the due date arrives.
 
@@ -164,15 +164,20 @@ Set up the cron job to call your OpenClaw auto-payment script daily — it reads
 ## Directory structure
 
 ```
-finanzas_streamlit/
-├── streamlit_app.py        # Entry point — page config, tabs, main wiring
-├── config.py               # DB path, classification constants, chart theme
-├── data.py                 # All DB reads/writes, sidebar filter logic
-├── views.py                # Tab content: KPIs, transactions table, plans, savings
-├── charts.py               # Six Plotly chart functions
-├── auth.py                 # Password check + auth failure logging
-└── .streamlit/
-    └── secrets.toml        # Dashboard password — never committed
+openclaw-finanzas/
+├── app.py                  # Entry point — NiceGUI shell, sidebar, filters, routing
+├── config.py               # Env config, DB path, constants, Lunch Money theme & CSS
+├── auth.py                 # Password check (.env), session auth, fail2ban logging, login UI
+├── data.py                 # SQLite reads/writes, mtime cache, KPI & filter logic
+├── charts.py               # Eight theme-aware Plotly chart functions
+├── ui_components.py        # Reusable KPI cards, chart cards, category pills, empty states
+├── views/
+│   ├── resumen.py          # Overview KPIs + 6 charts
+│   ├── transacciones.py    # Interactive table, search/filters, add/edit/delete modals
+│   ├── recurrentes.py      # Subscriptions, installment progress cards, pay/create/cancel modals
+│   └── ahorros.py          # Savings overview, account cards, charts, table
+├── requirements.txt        # Python dependencies
+└── .env.example            # Environment variable template (.env is gitignored)
 ```
 
 The database file is intentionally outside this directory:
@@ -183,7 +188,7 @@ The database file is intentionally outside this directory:
     ├── finanzas.db                   ← shared database
     └── scripts/
         ├── init_finanzas_db.py       ← first-time setup
-        └── finanzas_streamlit/       ← this repo
+        └── openclaw-finanzas/        ← this repo
 ```
 
 ---

@@ -2,16 +2,26 @@ import calendar
 import os
 import sqlite3
 import subprocess
+import threading
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
-import streamlit as st
 
-from config import (DB_PATH, CLASIFICACION_INGRESO, CLASIFICACION_EGRESO,
-                    CLASIFICACION_AJUSTE, TIPO_RECURRENTE, TIPO_PLAZO_FIJO, TIPO_OPCIONES)
+from config import (
+    DB_PATH,
+    CLASIFICACION_INGRESO,
+    CLASIFICACION_EGRESO,
+    CLASIFICACION_AJUSTE,
+    METODOS_EFECTIVO,
+    TIPO_RECURRENTE,
+    TIPO_PLAZO_FIJO,
+)
+
+_CACHE_LOCK = threading.Lock()
+_CACHE: dict[str, tuple[float, object]] = {}
 
 
 def _add_months(d, n, day=None):
@@ -23,17 +33,35 @@ def _add_months(d, n, day=None):
     itself clamped (e.g. Feb 28 for a plan that bills on the 31st).
     """
     month = d.month + n
-    year  = d.year + (month - 1) // 12
+    year = d.year + (month - 1) // 12
     month = ((month - 1) % 12) + 1
-    day   = min(day or d.day, calendar.monthrange(year, month)[1])
+    day = min(day or d.day, calendar.monthrange(year, month)[1])
     return date(year, month, day)
 
 
 def db_mtime():
-    """Current mtime of the DB file — used as the cache key for @st.cache_data loaders
+    """Current mtime of the DB file — used as the cache key for DB loaders
     so they re-query after any write, including ones from external processes
     (e.g. the auto-pago cron), not just writes made through this app."""
     return os.path.getmtime(DB_PATH)
+
+
+def limpiar_cache():
+    """Evict all cached query results so the next read queries SQLite fresh."""
+    with _CACHE_LOCK:
+        _CACHE.clear()
+
+
+def _cached_by_mtime(key: str, mtime: float, loader):
+    """Return a cached value when the DB file mtime matches, otherwise reload."""
+    with _CACHE_LOCK:
+        entry = _CACHE.get(key)
+        if entry is not None and entry[0] == mtime:
+            return entry[1]
+    result = loader()
+    with _CACHE_LOCK:
+        _CACHE[key] = (mtime, result)
+    return result
 
 
 @lru_cache(maxsize=1)
@@ -53,7 +81,7 @@ def ultima_edicion_codigo():
 
 @contextmanager
 def _db():
-    """Open a DB connection, commit on success, always close, then clear Streamlit cache.
+    """Open a DB connection, commit on success, always close, then clear cache.
 
     The cache clear lives OUTSIDE try/finally intentionally: if an exception is raised
     inside the `with _db()` block the commit is skipped (DB unchanged), so there is
@@ -66,7 +94,7 @@ def _db():
         conn.commit()
     finally:
         conn.close()
-    st.cache_data.clear()
+    limpiar_cache()
 
 
 @contextmanager
@@ -140,6 +168,8 @@ def crear_plan(nombre, monto_total, num_cuotas, monto_cuota,
     in marcar_cuota_pagada() when the previous payment is registered, so the plan stays
     perpetual without pre-generating an unbounded future row list.
     """
+    if isinstance(fecha_inicio, str):
+        fecha_inicio = date.fromisoformat(fecha_inicio[:10])
     with _db() as conn:
         cur = conn.cursor()
         cur.execute("""
@@ -165,42 +195,53 @@ def crear_plan(nombre, monto_total, num_cuotas, monto_cuota,
             )
 
 
-@st.cache_data
-def cargar_planes(db_mtime):  # db_mtime busts the cache after external writes (auto-pago cron)
-    with _db_read() as conn:
-        return pd.read_sql("""
-            SELECT p.*,
-                   ta.nombre AS metodo_pago,
-                   c.nombre  AS categoria,
-                   COUNT(CASE WHEN cu.fecha_pago IS NOT NULL THEN 1 END) AS cuotas_pagadas,
-                   MIN(CASE WHEN cu.fecha_pago IS NULL THEN cu.fecha_programada END) AS proxima_cuota
-            FROM planes_pago p
-            LEFT JOIN tipos_abono  ta ON p.tipo_abono_id = ta.id
-            LEFT JOIN categorias    c ON p.categoria_id  = c.id
-            LEFT JOIN cuotas_pago  cu ON cu.plan_id      = p.id
-            GROUP BY p.id
-            ORDER BY p.activo DESC, p.fecha_inicio
-        """, conn)
+def cargar_planes(mtime=None):
+    """Load all plans with payment progress, cached by DB mtime."""
+    if mtime is None:
+        mtime = db_mtime()
+
+    def _load():
+        with _db_read() as conn:
+            return pd.read_sql("""
+                SELECT p.*,
+                       ta.nombre AS metodo_pago,
+                       c.nombre  AS categoria,
+                       COUNT(CASE WHEN cu.fecha_pago IS NOT NULL THEN 1 END) AS cuotas_pagadas,
+                       MIN(CASE WHEN cu.fecha_pago IS NULL THEN cu.fecha_programada END) AS proxima_cuota
+                FROM planes_pago p
+                LEFT JOIN tipos_abono  ta ON p.tipo_abono_id = ta.id
+                LEFT JOIN categorias    c ON p.categoria_id  = c.id
+                LEFT JOIN cuotas_pago  cu ON cu.plan_id      = p.id
+                GROUP BY p.id
+                ORDER BY p.activo DESC, p.fecha_inicio
+            """, conn)
+
+    return _cached_by_mtime("planes", mtime, _load).copy()
 
 
-@st.cache_data
-def cargar_cuotas(db_mtime):  # db_mtime busts the cache after external writes (auto-pago cron)
+def cargar_cuotas(mtime=None):
     """Return all unpaid cuotas from active plans, enriched with plan fields."""
-    with _db_read() as conn:
-        return pd.read_sql("""
-            SELECT cu.id, cu.plan_id, cu.num_cuota, cu.fecha_programada,
-                   p.nombre AS plan_nombre, p.monto_cuota, p.num_cuotas,
-                   p.categoria_id, p.tipo_abono_id, p.clasificacion, p.quien,
-                   p.tipo,
-                   ta.nombre AS metodo_pago,
-                   c.nombre  AS categoria
-            FROM cuotas_pago cu
-            JOIN  planes_pago  p  ON cu.plan_id       = p.id
-            LEFT JOIN tipos_abono ta ON p.tipo_abono_id = ta.id
-            LEFT JOIN categorias   c ON p.categoria_id  = c.id
-            WHERE cu.fecha_pago IS NULL AND p.activo = 1
-            ORDER BY cu.fecha_programada
-        """, conn)
+    if mtime is None:
+        mtime = db_mtime()
+
+    def _load():
+        with _db_read() as conn:
+            return pd.read_sql("""
+                SELECT cu.id, cu.plan_id, cu.num_cuota, cu.fecha_programada,
+                       p.nombre AS plan_nombre, p.monto_cuota, p.num_cuotas,
+                       p.categoria_id, p.tipo_abono_id, p.clasificacion, p.quien,
+                       p.tipo,
+                       ta.nombre AS metodo_pago,
+                       c.nombre  AS categoria
+                FROM cuotas_pago cu
+                JOIN  planes_pago  p  ON cu.plan_id       = p.id
+                LEFT JOIN tipos_abono ta ON p.tipo_abono_id = ta.id
+                LEFT JOIN categorias   c ON p.categoria_id  = c.id
+                WHERE cu.fecha_pago IS NULL AND p.activo = 1
+                ORDER BY cu.fecha_programada
+            """, conn)
+
+    return _cached_by_mtime("cuotas", mtime, _load).copy()
 
 
 def marcar_cuota_pagada(cuota_id, plan_id, plan_nombre, plan_tipo,
@@ -272,85 +313,52 @@ def actualizar_plan_campos(plan_id, monto_cuota, tipo_abono_id, categoria_id, cl
         """, (monto_cuota, tipo_abono_id, categoria_id, clasificacion, quien or "", plan_id))
 
 
-@st.cache_data
-def cargar_datos(db_mtime):  # db_mtime is the file's mtime — Streamlit re-runs the function only when it changes, busting stale cache after any write
-    with _db_read() as conn:
-        transacciones = pd.read_sql("""
-            SELECT
-                t.id, t.fecha, t.monto, t.clasificacion,
-                t.descripcion, t.quien,
-                c.nombre  AS categoria,
-                ta.nombre AS metodo_pago,
-                ta.tipo   AS tipo_pago
-            FROM transacciones t
-            LEFT JOIN categorias  c  ON t.categoria_id  = c.id
-            LEFT JOIN tipos_abono ta ON t.tipo_abono_id = ta.id
-        """, conn)
-        ahorros = pd.read_sql("SELECT * FROM ahorros", conn)
+def cargar_datos(mtime=None):
+    """Load transactions and savings accounts, cached by DB mtime."""
+    if mtime is None:
+        mtime = db_mtime()
 
-    transacciones["fecha"]   = pd.to_datetime(transacciones["fecha"], errors="coerce")
-    # where() blanks rows whose fecha failed to parse — otherwise astype(str) turns NaT
-    # into the literal string "NaT", which would appear as a bogus year/month filter option.
-    transacciones["mes_año"] = (transacciones["fecha"].dt.to_period("M").astype(str)
-                                .where(transacciones["fecha"].notna()))
-    return transacciones, ahorros
+    def _load():
+        with _db_read() as conn:
+            transacciones = pd.read_sql("""
+                SELECT
+                    t.id, t.fecha, t.monto, t.clasificacion,
+                    t.descripcion, t.quien,
+                    c.nombre  AS categoria,
+                    ta.nombre AS metodo_pago,
+                    ta.tipo   AS tipo_pago
+                FROM transacciones t
+                LEFT JOIN categorias  c  ON t.categoria_id  = c.id
+                LEFT JOIN tipos_abono ta ON t.tipo_abono_id = ta.id
+            """, conn)
+            ahorros = pd.read_sql("SELECT * FROM ahorros", conn)
 
-
-def sidebar_filtros(df):
-    with st.sidebar:
-        st.markdown("## 💰 Finanzas")
-        st.divider()
-
-        st.markdown('<p class="section-header">Filtros</p>', unsafe_allow_html=True)
-
-        now = datetime.now()
-        current_year  = now.strftime("%Y")
-        current_month = now.strftime("%Y-%m")
-
-        all_periodos = sorted(df["mes_año"].dropna().unique(), reverse=True)
-
-        # Year selector — drives the month list below
-        years = sorted({p[:4] for p in all_periodos}, reverse=True)
-        default_years = [current_year] if current_year in years else (years[:1] if years else [])
-        year_sel = st.multiselect("Año", years, default=default_years)
-
-        # Month selector filtered by selected years
-        periodos_filtrados = sorted(
-            [p for p in all_periodos if (not year_sel or p[:4] in year_sel)],
-            reverse=True,
+        transacciones["fecha"] = pd.to_datetime(transacciones["fecha"], errors="coerce")
+        # where() blanks rows whose fecha failed to parse — otherwise astype(str) turns NaT
+        # into the literal string "NaT", which would appear as a bogus year/month filter option.
+        transacciones["mes_año"] = (
+            transacciones["fecha"].dt.to_period("M").astype(str)
+            .where(transacciones["fecha"].notna())
         )
-        default_periodo = (
-            [current_month] if current_month in periodos_filtrados
-            else (periodos_filtrados[:1] if periodos_filtrados else [])
-        )
-        periodo_sel = st.multiselect("Mes", periodos_filtrados, default=default_periodo)
+        return transacciones, ahorros
 
-        quien_opciones = ["Todos"] + sorted(df["quien"].dropna().unique().tolist())
-        quien_sel = st.selectbox("Persona", quien_opciones)
-
-        tipo_sel = st.radio("Tipo", TIPO_OPCIONES)
-
-        st.divider()
-        if st.button("🔄 Actualizar datos", width="stretch"):
-            st.cache_data.clear()
-            st.rerun()
-        if st.button("🚪 Cerrar sesión", width="stretch"):
-            st.session_state["authenticated"] = False
-            st.rerun()
-
-        ultima = ultima_edicion_codigo()
-        if ultima:
-            st.caption(f"Última edición: {ultima}")
-
-    return periodo_sel, quien_sel, tipo_sel
+    tx, ah = _cached_by_mtime("datos", mtime, _load)
+    return tx.copy(), ah.copy()
 
 
-@st.cache_data(ttl=300)
-def cargar_catalogos():
-    with _db_read() as conn:
-        categorias  = pd.read_sql("SELECT id, nombre FROM categorias ORDER BY nombre", conn)
-        tipos_abono = pd.read_sql("SELECT id, nombre FROM tipos_abono ORDER BY nombre", conn)
-    return categorias, tipos_abono
+def cargar_catalogos(mtime=None):
+    """Load categories and payment methods lookup tables."""
+    if mtime is None:
+        mtime = db_mtime()
+
+    def _load():
+        with _db_read() as conn:
+            categorias = pd.read_sql("SELECT id, nombre FROM categorias ORDER BY nombre", conn)
+            tipos_abono = pd.read_sql("SELECT id, nombre FROM tipos_abono ORDER BY nombre", conn)
+        return categorias, tipos_abono
+
+    cats, abonos = _cached_by_mtime("catalogos", mtime, _load)
+    return cats.copy(), abonos.copy()
 
 
 def agregar_transaccion(fecha, descripcion, monto, clasificacion, categoria_id, tipo_abono_id, quien):
@@ -371,6 +379,8 @@ def actualizar_transaccion(id, fecha, descripcion, monto, clasificacion, categor
 
 
 def eliminar_transacciones(ids):
+    if not ids:
+        return
     with _db() as conn:
         conn.execute(
             f"DELETE FROM transacciones WHERE id IN ({','.join(['?']*len(ids))})", ids
@@ -389,3 +399,48 @@ def aplicar_filtros(df, periodos, quien, tipo):
     elif tipo == "Ajuste":
         df = df[df["clasificacion"].isin(CLASIFICACION_AJUSTE)]
     return df
+
+
+def calcular_kpis(df, df_todas=None, quien="Todos", tipo="Todos") -> dict:
+    """Compute cash/card KPIs and optional vs-prior-month deltas for a single selected month."""
+    df_cash = df[df["metodo_pago"].isin(METODOS_EFECTIVO)]
+    df_card = df[~df["metodo_pago"].isin(METODOS_EFECTIVO)]
+
+    total_ingresos = float(df_cash[df_cash["monto"] > 0]["monto"].sum())
+    total_egresos = float(abs(df_cash[df_cash["monto"] < 0]["monto"].sum()))
+    balance = float(df_cash["monto"].sum())
+    card_balance = float(df_card["monto"].sum())
+
+    # Deltas are only meaningful against a single reference month; when the user has
+    # multiple months selected there is no clear "prior period" to compare against.
+    delta_ingresos = delta_egresos = delta_balance = delta_card = None
+    periodo_prev = None
+    if df_todas is not None and not df.empty:
+        periodos_sel = sorted(df["mes_año"].dropna().unique())
+        if len(periodos_sel) == 1:
+            periodo_actual = periodos_sel[0]
+            all_periodos = sorted(df_todas["mes_año"].dropna().unique())
+            idx = all_periodos.index(periodo_actual) if periodo_actual in all_periodos else -1
+            if idx > 0:
+                periodo_prev = all_periodos[idx - 1]
+                # Apply the same persona/tipo filters as the current period so the
+                # delta compares like against like (df is already filtered by them).
+                df_prev = aplicar_filtros(df_todas, [periodo_prev], quien, tipo)
+                df_prev_cash = df_prev[df_prev["metodo_pago"].isin(METODOS_EFECTIVO)]
+                df_prev_card = df_prev[~df_prev["metodo_pago"].isin(METODOS_EFECTIVO)]
+                delta_ingresos = total_ingresos - float(df_prev_cash[df_prev_cash["monto"] > 0]["monto"].sum())
+                delta_egresos = total_egresos - float(abs(df_prev_cash[df_prev_cash["monto"] < 0]["monto"].sum()))
+                delta_balance = balance - float(df_prev_cash["monto"].sum())
+                delta_card = card_balance - float(df_prev_card["monto"].sum())
+
+    return {
+        "total_ingresos": total_ingresos,
+        "total_egresos": total_egresos,
+        "balance": balance,
+        "card_balance": card_balance,
+        "delta_ingresos": round(delta_ingresos, 2) if delta_ingresos is not None else None,
+        "delta_egresos": round(delta_egresos, 2) if delta_egresos is not None else None,
+        "delta_balance": round(delta_balance, 2) if delta_balance is not None else None,
+        "delta_card": round(delta_card, 2) if delta_card is not None else None,
+        "periodo_prev": periodo_prev,
+    }
