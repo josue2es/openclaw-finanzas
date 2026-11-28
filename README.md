@@ -33,26 +33,19 @@ A personal finance dashboard built on **NiceGUI + SQLite**, designed to run alon
 
 ---
 
-## Deployment alongside OpenClaw
+## Deployment
 
-### 1. Clone into your OpenClaw workspace
+### 1. Clone and install dependencies
 
 ```bash
-git clone https://github.com/josue2es/openclaw-finanzas.git \
-  ~/.openclaw/workspace/scripts/openclaw-finanzas
-cd ~/.openclaw/workspace/scripts/openclaw-finanzas
+git clone https://github.com/josue2es/openclaw-finanzas.git /home/hermes/finanzas
+cd /home/hermes/finanzas
 pip install -r requirements.txt
 ```
 
-### 2. Initialize the database
+### 2. Database
 
-```bash
-python3 ~/.openclaw/workspace/scripts/init_finanzas_db.py
-```
-
-This creates the database at `~/.openclaw/workspace/finanzas.db` — right inside your existing OpenClaw workspace — and populates default categories and payment methods.
-
-> **Customize first:** Edit `init_finanzas_db.py` before running to replace the default bank cards with your own payment methods.
+By default [config.py](config.py) points to `/home/hermes/finanzas/finanzas.db` (overridable via `FINANZAS_DB_PATH` in `.env`).
 
 The `planes_pago` and `cuotas_pago` tables are created automatically on first dashboard launch.
 
@@ -64,7 +57,7 @@ Copy `.env.example` to `.env` and set your password (and optionally the DB path 
 cp .env.example .env
 cat > .env << 'EOF'
 FINANZAS_PASSWORD=your-password-here
-FINANZAS_DB_PATH=/home/YOUR_USER/.openclaw/workspace/finanzas.db
+FINANZAS_DB_PATH=/home/hermes/finanzas/finanzas.db
 FINANZAS_PORT=8501
 FINANZAS_STORAGE_SECRET=replace-with-a-long-random-string
 EOF
@@ -74,6 +67,7 @@ chmod 600 .env
 ### 4. Run
 
 ```bash
+cd /home/hermes/finanzas
 python3 app.py
 ```
 
@@ -83,7 +77,7 @@ Dashboard available at `http://your-server:8501` (or the port set in `FINANZAS_P
 
 ## Auto-start with systemd (recommended)
 
-Create `/etc/systemd/system/finanzas.service`:
+Create `/etc/systemd/system/finanzas.service` (check `which python3` if using a virtualenv and set `ExecStart` to that Python binary):
 
 ```ini
 [Unit]
@@ -91,10 +85,10 @@ Description=Finanzas Dashboard (NiceGUI)
 After=network.target
 
 [Service]
-User=YOUR_USER
-WorkingDirectory=/home/YOUR_USER/.openclaw/workspace/scripts/openclaw-finanzas
-EnvironmentFile=/home/YOUR_USER/.openclaw/workspace/scripts/openclaw-finanzas/.env
-ExecStart=/usr/bin/python3 app.py
+User=hermes
+WorkingDirectory=/home/hermes/finanzas
+EnvironmentFile=/home/hermes/finanzas/.env
+ExecStart=/usr/bin/python3 /home/hermes/finanzas/app.py
 Restart=on-failure
 RestartSec=5
 
@@ -164,7 +158,7 @@ Set up the cron job to call your OpenClaw auto-payment script daily — it reads
 ## Directory structure
 
 ```
-openclaw-finanzas/
+/home/hermes/finanzas/
 ├── app.py                  # Entry point — NiceGUI shell, sidebar, filters, routing
 ├── config.py               # Env config, DB path, constants, Lunch Money theme & CSS
 ├── auth.py                 # Password check (.env), session auth, fail2ban logging, login UI
@@ -177,18 +171,8 @@ openclaw-finanzas/
 │   ├── recurrentes.py      # Subscriptions, installment progress cards, pay/create/cancel modals
 │   └── ahorros.py          # Savings overview, account cards, charts, table
 ├── requirements.txt        # Python dependencies
-└── .env.example            # Environment variable template (.env is gitignored)
-```
-
-The database file is intentionally outside this directory:
-
-```
-~/.openclaw/
-└── workspace/
-    ├── finanzas.db                   ← shared database
-    └── scripts/
-        ├── init_finanzas_db.py       ← first-time setup
-        └── openclaw-finanzas/        ← this repo
+├── .env.example            # Environment variable template (.env is gitignored)
+└── finanzas.db             # SQLite database (gitignored)
 ```
 
 ---
