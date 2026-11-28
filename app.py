@@ -1,6 +1,6 @@
 """
 Dashboard de Finanzas Personales — NiceGUI entry point.
-Run with: python3 app.py
+Run with: uv run python app.py
 """
 
 import hashlib

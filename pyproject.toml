@@ -1,0 +1,15 @@
+[project]
+name = "openclaw-finanzas"
+version = "2.0.0"
+description = "Personal finance dashboard built with NiceGUI and SQLite"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "nicegui>=3.3.0",
+    "pandas>=2.0.0",
+    "plotly>=5.18.0",
+    "python-dotenv>=1.0.0",
+]
+
+[tool.uv]
+package = false

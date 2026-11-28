@@ -27,29 +27,36 @@ A personal finance dashboard built on **NiceGUI + SQLite**, designed to run alon
 
 ## Requirements
 
-- Python 3.10+
-- An OpenClaw installation (provides the workspace directory)
-- Dependencies: `pip install -r requirements.txt` (`nicegui`, `pandas`, `plotly`, `python-dotenv`)
+- [uv](https://docs.astral.sh/uv/) (manages Python & an isolated `.venv` — nothing is installed into system Python)
+- Python 3.10+ (installed automatically by `uv` if needed)
 
 ---
 
 ## Deployment
 
-### 1. Clone and install dependencies
+### 1. Install `uv` (if not already installed)
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+### 2. Clone and create the isolated virtual environment
 
 ```bash
 git clone https://github.com/josue2es/openclaw-finanzas.git /home/hermes/finanzas
 cd /home/hermes/finanzas
-pip install -r requirements.txt
+uv sync
 ```
 
-### 2. Database
+`uv sync` creates `/home/hermes/finanzas/.venv` using [pyproject.toml](pyproject.toml) and [uv.lock](uv.lock) without touching system Python.
+
+### 3. Database
 
 By default [config.py](config.py) points to `/home/hermes/finanzas/finanzas.db` (overridable via `FINANZAS_DB_PATH` in `.env`).
 
 The `planes_pago` and `cuotas_pago` tables are created automatically on first dashboard launch.
 
-### 3. Configure environment variables (`.env`)
+### 4. Configure environment variables (`.env`)
 
 Copy `.env.example` to `.env` and set your password (and optionally the DB path / port):
 
@@ -64,11 +71,11 @@ EOF
 chmod 600 .env
 ```
 
-### 4. Run
+### 5. Run
 
 ```bash
 cd /home/hermes/finanzas
-python3 app.py
+uv run python app.py
 ```
 
 Dashboard available at `http://your-server:8501` (or the port set in `FINANZAS_PORT`).
@@ -77,7 +84,7 @@ Dashboard available at `http://your-server:8501` (or the port set in `FINANZAS_P
 
 ## Auto-start with systemd (recommended)
 
-Create `/etc/systemd/system/finanzas.service` (check `which python3` if using a virtualenv and set `ExecStart` to that Python binary):
+Run `uv sync` once inside `/home/hermes/finanzas` so `.venv` exists, then create `/etc/systemd/system/finanzas.service` pointing directly to the isolated `.venv/bin/python`:
 
 ```ini
 [Unit]
@@ -88,7 +95,7 @@ After=network.target
 User=hermes
 WorkingDirectory=/home/hermes/finanzas
 EnvironmentFile=/home/hermes/finanzas/.env
-ExecStart=/usr/bin/python3 /home/hermes/finanzas/app.py
+ExecStart=/home/hermes/finanzas/.venv/bin/python /home/hermes/finanzas/app.py
 Restart=on-failure
 RestartSec=5
 
@@ -101,6 +108,8 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now finanzas
 sudo systemctl status finanzas
 ```
+
+> **Updating dependencies later:** after `git pull`, simply run `uv sync && sudo systemctl restart finanzas`.
 
 ---
 
@@ -170,7 +179,8 @@ Set up the cron job to call your OpenClaw auto-payment script daily — it reads
 │   ├── transacciones.py    # Interactive table, search/filters, add/edit/delete modals
 │   ├── recurrentes.py      # Subscriptions, installment progress cards, pay/create/cancel modals
 │   └── ahorros.py          # Savings overview, account cards, charts, table
-├── requirements.txt        # Python dependencies
+├── pyproject.toml          # Project metadata & dependencies (managed by uv)
+├── uv.lock                 # Locked dependency versions
 ├── .env.example            # Environment variable template (.env is gitignored)
 └── finanzas.db             # SQLite database (gitignored)
 ```
