@@ -318,13 +318,13 @@ body.body--dark .lm-pill-gold {
     color: var(--lm-muted) !important;
     background-color: var(--lm-surface-subtle) !important;
     border-bottom: 1px solid var(--lm-border) !important;
-    padding: 10px 14px !important;
+    padding: 10px 10px !important;
 }
 
 .lm-table tbody tr td {
     border-bottom: 1px solid var(--lm-border) !important;
-    padding: 10px 14px !important;
-    font-size: 0.875rem;
+    padding: 9px 10px !important;
+    font-size: 0.85rem;
 }
 
 .lm-table tbody tr:hover {

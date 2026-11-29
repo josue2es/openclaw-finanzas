@@ -12,19 +12,20 @@ from config import (
 )
 from data import (
     actualizar_plan_campos,
+    actualizar_plan_completo,
     cancelar_plan,
     cargar_catalogos,
     cargar_cuotas,
     cargar_planes,
+    contar_cuotas_mes_o_vencidas,
     crear_plan,
     db_mtime,
+    lookup_id,
     marcar_cuota_pagada,
+    reactivar_plan,
+    toggle_plan_auto_pago,
 )
-from ui_components import empty_state, format_currency, kpi_card
-
-
-def _lookup_id(df: pd.DataFrame, nombre: str) -> int:
-    return int(df.loc[df["nombre"] == nombre, "id"].iloc[0])
+from ui_components import empty_state, esc, format_currency, kpi_card
 
 
 def _pago_label(r) -> str:
@@ -34,25 +35,37 @@ def _pago_label(r) -> str:
     return f"Pago {int(r['num_cuota'])}/{int(r['num_cuotas'])}"
 
 
+def _is_plan_completed(plan) -> bool:
+    if str(plan.get("tipo", "")) == TIPO_RECURRENTE:
+        return False
+    total_c = int(plan.get("num_cuotas") or 0)
+    pagadas = int(plan.get("cuotas_pagadas") or 0)
+    return total_c > 0 and pagadas >= total_c
+
+
 def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
-    """Render the Lunch Money-inspired Recurring & Installments (Recurrentes) view."""
+    """Render the Lunch Money-inspired Recurring & Installments view with edit, auto-pago switch & history."""
     mtime = db_mtime()
     planes = cargar_planes(mtime)
-    activos = planes[planes["activo"] == 1].copy()
     cuotas = cargar_cuotas(mtime)
-    categorias, tipos_abono = cargar_catalogos(mtime)
+    categorias, tipos_abono = cargar_catalogos(mtime, solo_activos=True)
+    categorias_all, tipos_abono_all = cargar_catalogos(mtime, solo_activos=False)
 
     cat_nombres = categorias["nombre"].tolist()
     abono_nombres = tipos_abono["nombre"].tolist()
     hoy = date.today()
     hoy_str = str(hoy)
 
-    egresos_activos = activos[activos["clasificacion"] != "Ingreso Recurrente"]
+    # Split plans into truly active (open) vs history (completed or cancelled)
+    active_mask = (planes["activo"] == 1) & (~planes.apply(_is_plan_completed, axis=1)) if not planes.empty else pd.Series(dtype=bool)
+    activos = planes[active_mask].copy() if not planes.empty else planes.copy()
+    historial = planes[~active_mask].copy() if not planes.empty else planes.copy()
+
+    egresos_activos = activos[activos["clasificacion"] != "Ingreso Recurrente"] if not activos.empty else activos
     compromiso_mensual = float(egresos_activos["monto_cuota"].sum()) if not egresos_activos.empty else 0.0
-    pendientes = len(cuotas)
+    pendientes_mes = contar_cuotas_mes_o_vencidas(cuotas, hoy)
     proxima = str(cuotas["fecha_programada"].min())[:10] if not cuotas.empty else "—"
 
-    # Map plan_id -> earliest pending cuota row for quick one-click payment from plan cards
     first_cuota_by_plan: dict[int, dict] = {}
     for _, crow in cuotas.iterrows():
         pid = int(crow["plan_id"])
@@ -62,6 +75,7 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
     # ── Modals ───────────────────────────────────────────────────────────────
     pay_dialog = ui.dialog()
     new_plan_dialog = ui.dialog()
+    edit_plan_dialog = ui.dialog()
     cancel_dialog = ui.dialog()
 
     def open_pay_dialog(preselect_cuota_id: int | None = None):
@@ -172,8 +186,8 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
                     return
 
                 plan_tipo = str(r.get("tipo", TIPO_PLAZO_FIJO))
-                cat_id = _lookup_id(categorias, str(f_cat.value))
-                abono_id = _lookup_id(tipos_abono, str(f_abono.value))
+                cat_id = lookup_id(categorias_all, str(f_cat.value))
+                abono_id = lookup_id(tipos_abono_all, str(f_abono.value))
                 monto_edit = float(f_monto.value)
                 clas_edit = str(f_clas.value)
                 quien_edit = (f_quien.value or "").strip()
@@ -227,6 +241,105 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
 
         pay_dialog.open()
 
+    def open_edit_plan_dialog(plan_data: dict):
+        edit_plan_dialog.clear()
+        pid = int(plan_data["id"])
+        es_rec = str(plan_data.get("tipo", "")) == TIPO_RECURRENTE
+
+        c_opts = list(cat_nombres)
+        if plan_data.get("categoria") and plan_data["categoria"] not in c_opts:
+            c_opts = [str(plan_data["categoria"])] + c_opts
+        a_opts = list(abono_nombres)
+        if plan_data.get("metodo_pago") and plan_data["metodo_pago"] not in a_opts:
+            a_opts = [str(plan_data["metodo_pago"])] + a_opts
+
+        with edit_plan_dialog, ui.card().classes("lm-dialog-card w-full max-w-lg p-6 gap-0"):
+            with ui.row().classes("w-full items-center justify-between mb-4"):
+                with ui.row().classes("items-center gap-2.5"):
+                    with ui.element("div").classes(
+                        "w-9 h-9 rounded-xl flex items-center justify-center"
+                    ).style("background: var(--lm-teal-soft); color: var(--lm-teal);"):
+                        ui.icon("edit", size="20px")
+                    with ui.column().classes("gap-0"):
+                        ui.label("Editar plan").classes("text-base font-bold")
+                        ui.label("Los cambios aplican a los próximos pagos").classes("text-xs").style(
+                            "color: var(--lm-muted);"
+                        )
+                ui.button(icon="close", on_click=edit_plan_dialog.close).props("flat round dense")
+
+            f_nombre = ui.input("Nombre", value=str(plan_data.get("nombre") or "")).props(
+                "outlined dense"
+            ).classes("w-full mb-3.5")
+
+            with ui.element("div").classes("grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full"):
+                f_monto = ui.number(
+                    "Monto mensual" if es_rec else "Monto por cuota",
+                    value=abs(float(plan_data["monto_cuota"])),
+                    min=0.01,
+                    step=0.01,
+                    format="%.2f",
+                ).props("outlined dense prefix=$").classes("w-full")
+                clas_val = (
+                    str(plan_data["clasificacion"])
+                    if str(plan_data.get("clasificacion")) in CLASIFICACIONES_RECURRENTES
+                    else CLASIFICACIONES_RECURRENTES[0]
+                )
+                f_clas = ui.select(
+                    CLASIFICACIONES_RECURRENTES, label="Clasificación", value=clas_val
+                ).props("outlined dense").classes("w-full")
+                f_cat = ui.select(
+                    c_opts,
+                    label="Categoría",
+                    value=plan_data.get("categoria") if plan_data.get("categoria") in c_opts else (c_opts[0] if c_opts else None),
+                ).props("outlined dense").classes("w-full")
+                f_abono = ui.select(
+                    a_opts,
+                    label="Método de pago",
+                    value=plan_data.get("metodo_pago") if plan_data.get("metodo_pago") in a_opts else (a_opts[0] if a_opts else None),
+                ).props("outlined dense").classes("w-full")
+                f_quien = ui.input(
+                    "Quién",
+                    value="" if pd.isna(plan_data.get("quien")) else str(plan_data.get("quien") or ""),
+                ).props("outlined dense").classes("w-full")
+
+            f_auto = None
+            if es_rec:
+                f_auto = ui.checkbox(
+                    "Auto-pago automático (cron)", value=bool(plan_data.get("auto_pago"))
+                ).classes("mt-3")
+
+            def save_edit():
+                nombre_val = (f_nombre.value or "").strip()
+                if not nombre_val:
+                    ui.notify("El nombre es requerido.", type="warning")
+                    return
+                if f_monto.value is None or float(f_monto.value) <= 0:
+                    ui.notify("El monto debe ser mayor a 0.", type="warning")
+                    return
+                actualizar_plan_completo(
+                    plan_id=pid,
+                    nombre=nombre_val,
+                    monto_cuota=float(f_monto.value),
+                    tipo_abono_id=lookup_id(tipos_abono_all, str(f_abono.value)),
+                    categoria_id=lookup_id(categorias_all, str(f_cat.value)),
+                    clasificacion=str(f_clas.value),
+                    quien=(f_quien.value or "").strip(),
+                    auto_pago=bool(f_auto.value) if f_auto is not None else False,
+                )
+                edit_plan_dialog.close()
+                ui.notify(f"Plan '{nombre_val}' actualizado.", type="positive")
+                on_data_changed()
+
+            with ui.row().classes("w-full justify-end gap-2 mt-6"):
+                ui.button("Cancelar", on_click=edit_plan_dialog.close).props("flat no-caps")
+                ui.button("Guardar cambios", icon="check", on_click=save_edit).props(
+                    "unelevated no-caps"
+                ).classes("rounded-xl px-5 font-semibold").style(
+                    f"background-color: {BRAND_TEAL}; color: white;"
+                )
+
+        edit_plan_dialog.open()
+
     def open_new_plan_dialog():
         new_plan_dialog.clear()
         with new_plan_dialog, ui.card().classes("lm-dialog-card w-full max-w-xl p-6 gap-0"):
@@ -250,7 +363,6 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
 
             f_nombre = ui.input("Nombre", placeholder="Ej. TV Samsung").props("outlined dense").classes("w-full mb-3.5")
 
-            # Plazo fijo fields
             fijo_row = ui.element("div").classes("grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full mb-3.5")
             with fijo_row:
                 f_monto_total = ui.number(
@@ -260,7 +372,6 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
                     "Número de cuotas", value=12, min=1, max=120, step=1, format="%.0f"
                 ).props("outlined dense").classes("w-full")
 
-            # Recurrente info banner
             rec_banner = ui.row().classes(
                 "w-full items-center gap-2 px-3.5 py-2.5 rounded-xl mb-3.5 text-xs"
             ).style("background: var(--lm-teal-soft); color: var(--lm-teal);")
@@ -342,8 +453,8 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
                     num_cuotas_val,
                     float(f_monto_cuota.value),
                     date.fromisoformat(str(f_fecha_inicio.value)[:10]),
-                    _lookup_id(tipos_abono, str(f_abono.value)),
-                    _lookup_id(categorias, str(f_cat.value)),
+                    lookup_id(tipos_abono_all, str(f_abono.value)),
+                    lookup_id(categorias_all, str(f_cat.value)),
                     str(f_clas.value),
                     (f_quien.value or "").strip(),
                     tipo_db,
@@ -429,21 +540,21 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
             value=format_currency(compromiso_mensual),
             icon="credit_score",
             accent="expense",
-            subtitle="Gastos recurrentes y cuotas activas",
+            subtitle="Suscripciones y cuotas vigentes",
         )
         kpi_card(
             title="Planes activos",
             value=f"{len(activos)}",
             icon="autorenew",
             accent="teal",
-            subtitle="Suscripciones + plazo fijo",
+            subtitle="Suscripciones + plazo fijo en curso",
         )
         kpi_card(
-            title="Pagos pendientes",
-            value=f"{pendientes}",
+            title="Por vencer este mes",
+            value=f"{pendientes_mes}",
             icon="event_note",
             accent="gold",
-            subtitle="Cuotas por registrar",
+            subtitle=f"{len(cuotas)} cuota(s) totales programadas",
         )
         kpi_card(
             title="Próximo pago",
@@ -460,159 +571,228 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
                 "No hay planes de pago activos",
                 "Crea tu primera suscripción recurrente o compra a plazo fijo con el botón 'Nuevo plan'.",
             )
-        return
+    else:
+        recurrentes = activos[activos["tipo"] == TIPO_RECURRENTE].copy()
+        fijos = activos[activos["tipo"] != TIPO_RECURRENTE].copy()
 
-    recurrentes = activos[activos["tipo"] == TIPO_RECURRENTE].copy()
-    fijos = activos[activos["tipo"] != TIPO_RECURRENTE].copy()
-
-    # ── Suscripciones Recurrentes Section ────────────────────────────────────
-    if not recurrentes.empty:
-        with ui.element("div").classes("lm-card w-full mt-5 overflow-hidden"):
-            with ui.row().classes("w-full items-center justify-between px-5 py-4").style(
-                "border-bottom: 1px solid var(--lm-border);"
-            ):
-                with ui.row().classes("items-center gap-2"):
-                    ui.icon("all_inclusive", size="20px").style("color: var(--lm-teal);")
-                    ui.label("Recurrentes").classes("text-sm font-bold")
-                    ui.html(
-                        f'<span class="lm-pill lm-pill-teal">{len(recurrentes)}</span>',
-                        sanitize=False,
-                    )
-                ui.label("Suscripciones continuas con renovación mensual").classes("text-xs hidden sm:block").style(
-                    "color: var(--lm-muted);"
-                )
-
-            with ui.column().classes("w-full gap-0"):
-                rec_rows = list(recurrentes.iterrows())
-                for idx_r, (_, plan) in enumerate(rec_rows):
-                    pid = int(plan["id"])
-                    prox = str(plan["proxima_cuota"])[:10] if pd.notna(plan["proxima_cuota"]) and plan["proxima_cuota"] else "—"
-                    is_due = prox != "—" and prox <= hoy_str
-                    is_auto = bool(plan["auto_pago"])
-                    is_income = str(plan["clasificacion"]) == "Ingreso Recurrente"
-                    cuota_info = first_cuota_by_plan.get(pid)
-                    border_style = (
-                        "border-bottom: 1px solid var(--lm-border);" if idx_r < len(rec_rows) - 1 else ""
+        # ── Suscripciones Recurrentes Section ────────────────────────────────
+        if not recurrentes.empty:
+            with ui.element("div").classes("lm-card w-full mt-5 overflow-hidden"):
+                with ui.row().classes("w-full items-center justify-between px-5 py-4").style(
+                    "border-bottom: 1px solid var(--lm-border);"
+                ):
+                    with ui.row().classes("items-center gap-2"):
+                        ui.icon("all_inclusive", size="20px").style("color: var(--lm-teal);")
+                        ui.label("Recurrentes").classes("text-sm font-bold")
+                        ui.html(
+                            f'<span class="lm-pill lm-pill-teal">{len(recurrentes)}</span>',
+                            sanitize=False,
+                        )
+                    ui.label("Suscripciones continuas con renovación mensual").classes("text-xs hidden sm:block").style(
+                        "color: var(--lm-muted);"
                     )
 
-                    with ui.row().classes(
-                        "w-full items-center justify-between px-5 py-3.5 gap-3 flex-wrap"
-                    ).style(border_style):
-                        with ui.row().classes("items-center gap-3 min-w-[200px] flex-1"):
-                            with ui.element("div").classes(
-                                "w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                            ).style(
-                                "background: var(--lm-income-soft); color: var(--lm-income);"
-                                if is_income
-                                else "background: var(--lm-teal-soft); color: var(--lm-teal);"
-                            ):
-                                ui.icon("trending_up" if is_income else "repeat", size="18px")
-                            with ui.column().classes("gap-0.5"):
-                                with ui.row().classes("items-center gap-2"):
+                with ui.column().classes("w-full gap-0"):
+                    rec_rows = list(recurrentes.iterrows())
+                    for idx_r, (_, plan) in enumerate(rec_rows):
+                        pdict = plan.to_dict()
+                        pid = int(plan["id"])
+                        prox = str(plan["proxima_cuota"])[:10] if pd.notna(plan["proxima_cuota"]) and plan["proxima_cuota"] else "—"
+                        is_due = prox != "—" and prox <= hoy_str
+                        is_auto = bool(plan["auto_pago"])
+                        is_income = str(plan["clasificacion"]) == "Ingreso Recurrente"
+                        cuota_info = first_cuota_by_plan.get(pid)
+                        border_style = (
+                            "border-bottom: 1px solid var(--lm-border);" if idx_r < len(rec_rows) - 1 else ""
+                        )
+
+                        with ui.row().classes(
+                            "w-full items-center justify-between px-5 py-3.5 gap-3 flex-wrap"
+                        ).style(border_style):
+                            with ui.row().classes("items-center gap-3 min-w-[200px] flex-1"):
+                                with ui.element("div").classes(
+                                    "w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                                ).style(
+                                    "background: var(--lm-income-soft); color: var(--lm-income);"
+                                    if is_income
+                                    else "background: var(--lm-teal-soft); color: var(--lm-teal);"
+                                ):
+                                    ui.icon("trending_up" if is_income else "repeat", size="18px")
+                                with ui.column().classes("gap-0.5"):
                                     ui.label(str(plan["nombre"])).classes("text-sm font-bold")
-                                    if is_auto:
+                                    ui.label(
+                                        f"{plan['metodo_pago'] or '—'} · {plan['categoria'] or 'Sin categoría'}"
+                                    ).classes("text-xs").style("color: var(--lm-muted);")
+
+                            with ui.row().classes("items-center gap-4 flex-wrap"):
+                                # Inline Auto-pago switch
+                                def make_auto_handler(plan_id=pid, plan_name=str(plan["nombre"])):
+                                    def _on_toggle(e):
+                                        toggle_plan_auto_pago(plan_id, bool(e.value))
+                                        ui.notify(
+                                            f"Auto-pago {'activado' if e.value else 'desactivado'} para '{plan_name}'.",
+                                            type="info",
+                                        )
+                                        on_data_changed()
+
+                                    return _on_toggle
+
+                                ui.switch(
+                                    "Auto",
+                                    value=is_auto,
+                                    on_change=make_auto_handler(),
+                                ).props("dense color=secondary").classes("text-xs")
+
+                                with ui.column().classes("items-end gap-0 min-w-[115px]"):
+                                    ui.label(f"{format_currency(float(plan['monto_cuota']))}/mes").classes(
+                                        "lm-mono text-sm font-bold"
+                                    ).style("color: var(--lm-income);" if is_income else "")
+                                    if is_due:
                                         ui.html(
-                                            '<span class="lm-pill lm-pill-gold">Auto-pago</span>',
+                                            f'<span class="lm-pill lm-pill-expense lm-mono">Vence {esc(prox)}</span>',
                                             sanitize=False,
                                         )
-                                ui.label(
-                                    f"{plan['metodo_pago'] or '—'} · {plan['categoria'] or 'Sin categoría'}"
-                                ).classes("text-xs").style("color: var(--lm-muted);")
+                                    else:
+                                        ui.label(f"Próximo: {prox}").classes("lm-mono text-xs").style(
+                                            "color: var(--lm-muted);"
+                                        )
 
-                        with ui.row().classes("items-center gap-4 flex-wrap"):
-                            with ui.column().classes("items-end gap-0"):
-                                ui.label(f"{format_currency(float(plan['monto_cuota']))}/mes").classes(
-                                    "lm-mono text-sm font-bold"
-                                ).style("color: var(--lm-income);" if is_income else "")
-                                due_cls = "lm-pill lm-pill-expense" if is_due else "text-xs"
-                                if is_due:
-                                    ui.html(
-                                        f'<span class="{due_cls} lm-mono">Vence {prox}</span>',
-                                        sanitize=False,
+                                with ui.row().classes("items-center gap-1"):
+                                    if cuota_info is not None:
+                                        cid = int(cuota_info["id"])
+                                        ui.button(
+                                            "Pagar",
+                                            icon="check",
+                                            on_click=lambda cid=cid: open_pay_dialog(cid),
+                                        ).props("outline dense no-caps color=primary").classes(
+                                            "rounded-lg px-3 text-xs font-semibold"
+                                        )
+                                    ui.button(
+                                        icon="edit",
+                                        on_click=lambda d=pdict: open_edit_plan_dialog(d),
+                                    ).props('flat round dense color=primary aria-label="Editar plan"').tooltip(
+                                        "Editar plan"
                                     )
-                                else:
-                                    ui.label(f"Próximo: {prox}").classes("lm-mono text-xs").style(
-                                        "color: var(--lm-muted);"
+                                    ui.button(
+                                        icon="cancel",
+                                        on_click=lambda pid=pid, pname=str(plan["nombre"]): open_cancel_dialog(pid, pname),
+                                    ).props('flat round dense color=negative aria-label="Cancelar plan"').tooltip(
+                                        "Cancelar plan"
                                     )
+
+        # ── Plazo Fijo Section ───────────────────────────────────────────────
+        if not fijos.empty:
+            with ui.row().classes("w-full items-center justify-between mt-6 mb-3"):
+                with ui.row().classes("items-center gap-2"):
+                    ui.icon("calendar_month", size="20px").style("color: var(--lm-teal);")
+                    ui.label("Planes a plazo fijo").classes("text-sm font-bold")
+                    ui.html(f'<span class="lm-pill lm-pill-teal">{len(fijos)}</span>', sanitize=False)
+
+            with ui.element("div").classes("grid grid-cols-1 lg:grid-cols-2 gap-4 w-full"):
+                for _, plan in fijos.iterrows():
+                    pdict = plan.to_dict()
+                    pid = int(plan["id"])
+                    pagadas = int(plan["cuotas_pagadas"])
+                    total_c = int(plan["num_cuotas"])
+                    pct = pagadas / total_c if total_c else 0.0
+                    prox = str(plan["proxima_cuota"])[:10] if pd.notna(plan["proxima_cuota"]) and plan["proxima_cuota"] else "—"
+                    is_due = prox != "—" and prox <= hoy_str
+                    cuota_info = first_cuota_by_plan.get(pid)
+
+                    with ui.element("div").classes("lm-card lm-card-interactive p-5 flex flex-col gap-3"):
+                        with ui.row().classes("w-full items-start justify-between gap-2 no-wrap"):
+                            with ui.column().classes("gap-0.5 min-w-0"):
+                                ui.label(str(plan["nombre"])).classes("text-base font-bold truncate")
+                                ui.label(
+                                    f"{plan['metodo_pago'] or '—'} · Total compra: {format_currency(float(plan['monto_total']))}"
+                                ).classes("text-xs").style("color: var(--lm-muted);")
+                            ui.label(f"{format_currency(float(plan['monto_cuota']))}/mes").classes(
+                                "lm-mono text-base font-bold shrink-0"
+                            ).style("color: var(--lm-teal);")
+
+                        with ui.column().classes("w-full gap-1.5"):
+                            with ui.row().classes("w-full items-center justify-between text-xs"):
+                                ui.label(f"Pago {pagadas} de {total_c}").classes("font-semibold")
+                                ui.label(f"{pct * 100:.0f}%").classes("lm-mono font-bold").style(
+                                    "color: var(--lm-teal);"
+                                )
+                            ui.linear_progress(value=pct, show_value=False).props(
+                                "rounded size=8px color=primary track-color=grey-4"
+                            ).classes("w-full")
+
+                        with ui.row().classes("w-full items-center justify-between pt-1 flex-wrap gap-2"):
+                            if is_due:
+                                ui.html(
+                                    f'<span class="lm-pill lm-pill-expense lm-mono">Próximo: {esc(prox)}</span>',
+                                    sanitize=False,
+                                )
+                            else:
+                                ui.label(f"Próximo pago: {prox}").classes("lm-mono text-xs").style(
+                                    "color: var(--lm-muted);"
+                                )
 
                             with ui.row().classes("items-center gap-1"):
                                 if cuota_info is not None:
                                     cid = int(cuota_info["id"])
                                     ui.button(
-                                        "Pagar",
+                                        "Registrar pago",
                                         icon="check",
                                         on_click=lambda cid=cid: open_pay_dialog(cid),
                                     ).props("outline dense no-caps color=primary").classes(
                                         "rounded-lg px-3 text-xs font-semibold"
                                     )
                                 ui.button(
+                                    icon="edit",
+                                    on_click=lambda d=pdict: open_edit_plan_dialog(d),
+                                ).props('flat round dense color=primary aria-label="Editar plan"').tooltip(
+                                    "Editar plan"
+                                )
+                                ui.button(
                                     icon="cancel",
                                     on_click=lambda pid=pid, pname=str(plan["nombre"]): open_cancel_dialog(pid, pname),
-                                ).props("flat round dense color=negative").tooltip("Cancelar plan")
-
-    # ── Plazo Fijo Section ───────────────────────────────────────────────────
-    if not fijos.empty:
-        with ui.row().classes("w-full items-center justify-between mt-6 mb-3"):
-            with ui.row().classes("items-center gap-2"):
-                ui.icon("calendar_month", size="20px").style("color: var(--lm-teal);")
-                ui.label("Planes a plazo fijo").classes("text-sm font-bold")
-                ui.html(f'<span class="lm-pill lm-pill-teal">{len(fijos)}</span>', sanitize=False)
-
-        with ui.element("div").classes("grid grid-cols-1 lg:grid-cols-2 gap-4 w-full"):
-            for _, plan in fijos.iterrows():
-                pid = int(plan["id"])
-                pagadas = int(plan["cuotas_pagadas"])
-                total_c = int(plan["num_cuotas"])
-                pct = pagadas / total_c if total_c else 0.0
-                prox = str(plan["proxima_cuota"])[:10] if pd.notna(plan["proxima_cuota"]) and plan["proxima_cuota"] else "—"
-                is_due = prox != "—" and prox <= hoy_str
-                cuota_info = first_cuota_by_plan.get(pid)
-
-                with ui.element("div").classes("lm-card lm-card-interactive p-5 flex flex-col gap-3"):
-                    with ui.row().classes("w-full items-start justify-between gap-2 no-wrap"):
-                        with ui.column().classes("gap-0.5 min-w-0"):
-                            ui.label(str(plan["nombre"])).classes("text-base font-bold truncate")
-                            ui.label(
-                                f"{plan['metodo_pago'] or '—'} · Total compra: {format_currency(float(plan['monto_total']))}"
-                            ).classes("text-xs").style("color: var(--lm-muted);")
-                        ui.label(f"{format_currency(float(plan['monto_cuota']))}/mes").classes(
-                            "lm-mono text-base font-bold shrink-0"
-                        ).style("color: var(--lm-teal);")
-
-                    # Progress bar
-                    with ui.column().classes("w-full gap-1.5"):
-                        with ui.row().classes("w-full items-center justify-between text-xs"):
-                            ui.label(f"Pago {pagadas} de {total_c}").classes("font-semibold")
-                            ui.label(f"{pct * 100:.0f}%").classes("lm-mono font-bold").style(
-                                "color: var(--lm-teal);"
-                            )
-                        ui.linear_progress(value=pct, show_value=False).props(
-                            "rounded size=8px color=primary track-color=grey-4"
-                        ).classes("w-full")
-
-                    # Footer row
-                    with ui.row().classes("w-full items-center justify-between pt-1 flex-wrap gap-2"):
-                        if is_due:
-                            ui.html(
-                                f'<span class="lm-pill lm-pill-expense lm-mono">Próximo: {prox}</span>',
-                                sanitize=False,
-                            )
-                        else:
-                            ui.label(f"Próximo pago: {prox}").classes("lm-mono text-xs").style(
-                                "color: var(--lm-muted);"
-                            )
-
-                        with ui.row().classes("items-center gap-1.5"):
-                            if cuota_info is not None:
-                                cid = int(cuota_info["id"])
-                                ui.button(
-                                    "Registrar pago",
-                                    icon="check",
-                                    on_click=lambda cid=cid: open_pay_dialog(cid),
-                                ).props("outline dense no-caps color=primary").classes(
-                                    "rounded-lg px-3 text-xs font-semibold"
+                                ).props('flat round dense color=negative aria-label="Cancelar plan"').tooltip(
+                                    "Cancelar plan"
                                 )
-                            ui.button(
-                                icon="cancel",
-                                on_click=lambda pid=pid, pname=str(plan["nombre"]): open_cancel_dialog(pid, pname),
-                            ).props("flat round dense color=negative").tooltip("Cancelar plan")
+
+    # ── Collapsible History (Completed & Cancelled Plans) ────────────────────
+    if not historial.empty:
+        with ui.element("div").classes("lm-card w-full mt-6 overflow-hidden"):
+            with ui.expansion(
+                f"Historial de planes ({len(historial)} completados o cancelados)",
+                icon="history",
+            ).classes("w-full").props("header-class='text-sm font-bold px-5 py-3'"):
+                with ui.column().classes("w-full gap-0 px-5 pb-4"):
+                    for idx_h, (_, plan) in enumerate(historial.iterrows()):
+                        pid = int(plan["id"])
+                        completed = _is_plan_completed(plan)
+                        is_cancelled = int(plan["activo"]) == 0
+                        badge_html = (
+                            '<span class="lm-pill lm-pill-income">Completado</span>'
+                            if completed
+                            else '<span class="lm-pill lm-pill-neutral">Cancelado</span>'
+                        )
+                        border_style = (
+                            "border-bottom: 1px solid var(--lm-border);" if idx_h < len(historial) - 1 else ""
+                        )
+                        with ui.row().classes(
+                            "w-full items-center justify-between py-3 gap-3 flex-wrap"
+                        ).style(border_style):
+                            with ui.row().classes("items-center gap-2.5"):
+                                ui.label(str(plan["nombre"])).classes("text-sm font-semibold")
+                                ui.html(badge_html, sanitize=False)
+                                ui.label(
+                                    f"{format_currency(float(plan['monto_cuota']))}/mes · {plan['metodo_pago'] or '—'}"
+                                ).classes("lm-mono text-xs").style("color: var(--lm-muted);")
+
+                            if is_cancelled and not completed:
+                                def make_reactivate(plan_id=pid, plan_name=str(plan["nombre"])):
+                                    def _do():
+                                        reactivar_plan(plan_id)
+                                        ui.notify(f"Plan '{plan_name}' reactivado.", type="positive")
+                                        on_data_changed()
+
+                                    return _do
+
+                                ui.button("Reactivar", icon="restore", on_click=make_reactivate()).props(
+                                    "outline dense no-caps color=primary"
+                                ).classes("rounded-lg px-3 text-xs font-semibold")

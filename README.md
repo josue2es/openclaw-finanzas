@@ -12,15 +12,19 @@ A personal finance dashboard built on **NiceGUI + SQLite**, designed to run alon
 
 | View | What you get |
 |---|---|
-| 📊 **Resumen** | Monthly KPIs (income, expenses, cash balance, card balance) with vs-prior-month deltas + 6 interactive charts |
-| 📋 **Transacciones** | Add / edit / delete entries via modals and inline actions; multi-row bulk delete; full-text search; filter by person, category, payment method, amount |
-| 🔄 **Recurrentes** | Installment plans (`plazo_fijo`) with progress bars and perpetual subscriptions (`recurrente`) with optional auto-pay via cron |
-| 🏦 **Ahorros** | Savings overview, per-account cards, bar & donut charts, and sortable table |
+| 📊 **Resumen** | Monthly KPIs (income, expenses, cash balance, card balance) with vs-prior-month deltas, savings rate (*Tasa de Ahorro*), budget snapshot, and 6 interactive charts |
+| 📋 **Transacciones** | Add / edit / delete entries, 1-click category pills, review queue (*Por revisar* for email-synced entries), live filtered totals bar, bulk approve/delete, CSV export, full-text search & advanced filters |
+| 🥧 **Presupuestos** | Monthly spending caps per category with color-coded progress bars (teal / amber / red) and batch editor |
+| 📅 **Calendario** | Monthly cash-flow calendar showing daily income/expenses, scheduled recurring bills, and per-day drilldown |
+| 🔄 **Recurrentes** | Perpetual subscriptions with inline *Auto-pago* toggle, installment plans (`plazo_fijo`) with progress bars, plan editing, and completed/cancelled history |
+| 🏦 **Ahorros** | Full CRUD for savings/investment accounts, 1-click balance updates, bar & donut charts, and sortable table |
+| 🏷️ **Catálogos** | Add, rename, and archive/reactivate categories and payment methods (`tipos_abono`) |
 
 **Also:**
 - Light mode by default (inspired by Lunch Money's clean teal & gold aesthetic) with a **Dark Mode** toggle persisted per user
-- Cash vs card split across all KPIs
-- Amounts are sign-aware: expenses are negative, income positive — charts and forms handle this automatically
+- Global **+ Transacción** quick-add button in the top bar
+- Auto-refresh every 30s when external scripts (`sync_correos.py`, cron) modify `finanzas.db`
+- Cash vs card split across all KPIs and sign-aware amounts
 - Auth failure logging compatible with fail2ban
 
 ---
@@ -175,10 +179,13 @@ Set up the cron job to call your OpenClaw auto-payment script daily — it reads
 ├── charts.py               # Eight theme-aware Plotly chart functions
 ├── ui_components.py        # Reusable KPI cards, chart cards, category pills, empty states
 ├── views/
-│   ├── resumen.py          # Overview KPIs + 6 charts
-│   ├── transacciones.py    # Interactive table, search/filters, add/edit/delete modals
-│   ├── recurrentes.py      # Subscriptions, installment progress cards, pay/create/cancel modals
-│   └── ahorros.py          # Savings overview, account cards, charts, table
+│   ├── resumen.py          # Overview KPIs, savings rate, budget snapshot & 6 charts
+│   ├── transacciones.py    # Interactive table, review queue, 1-click recategorize, totals & CSV
+│   ├── presupuestos.py     # Monthly category budgets with progress bars & batch config
+│   ├── calendario.py       # Monthly cash-flow & scheduled bills calendar
+│   ├── recurrentes.py      # Subscriptions, inline auto-pago, installments, edit & history
+│   ├── ahorros.py          # Savings CRUD, quick balance update, charts & table
+│   └── catalogos.py        # Categories & payment methods manager
 ├── pyproject.toml          # Project metadata & dependencies (managed by uv)
 ├── uv.lock                 # Locked dependency versions
 ├── .env.example            # Environment variable template (.env is gitignored)
@@ -204,6 +211,7 @@ The core table. Each row is one financial entry.
 | `tipo_abono_id` | INTEGER FK | → `tipos_abono.id` |
 | `categoria_id` | INTEGER FK | → `categorias.id` |
 | `sheet_ref` | TEXT | Optional reference to the source spreadsheet row |
+| `revisado` | INTEGER | `1` = reviewed, `0` = pending review (auto-added on launch; newly synced external rows default to `0`) |
 
 `cargar_datos()` resolves FKs via JOIN and adds a computed column `mes_año` (`YYYY-MM`) derived from `fecha`.
 
@@ -288,3 +296,13 @@ Manually maintained savings account balances.
 | `tipo_cuenta` | TEXT | Account type (e.g. "Ahorro", "Corriente") |
 | `saldo` | REAL | Current balance |
 | `fecha_actualizacion` | TEXT | ISO date of last manual update |
+
+### `presupuestos`
+
+Monthly spending caps per category (auto-created on launch).
+
+| Column | Type | Notes |
+|---|---|---|
+| `categoria_id` | INTEGER PK, FK | → `categorias.id` |
+| `monto_mensual` | REAL | Monthly spending cap in primary currency |
+

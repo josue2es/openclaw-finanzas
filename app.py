@@ -16,6 +16,7 @@ from config import (
     APP_PORT,
     BASE_DIR,
     BRAND_GOLD,
+    BRAND_TEAL,
     DB_PATH,
     TIPO_OPCIONES,
 )
@@ -23,14 +24,19 @@ from data import (
     aplicar_filtros,
     cargar_cuotas,
     cargar_datos,
+    contar_cuotas_mes_o_vencidas,
+    contar_por_revisar,
     db_mtime,
     init_planes_tables,
     limpiar_cache,
     ultima_edicion_codigo,
 )
-from ui_components import apply_theme, empty_state
+from ui_components import apply_theme, empty_state, esc, open_transaction_dialog
 from views import (
     render_ahorros,
+    render_calendario,
+    render_catalogos,
+    render_presupuestos,
     render_recurrentes,
     render_resumen,
     render_transacciones,
@@ -38,11 +44,15 @@ from views import (
 
 NAV_ITEMS = [
     ("resumen", "Resumen", "dashboard", "Panorama mensual y gráficas clave"),
-    ("transacciones", "Transacciones", "receipt_long", "Historial completo, búsqueda y edición"),
+    ("transacciones", "Transacciones", "receipt_long", "Historial, revisión, búsqueda y edición"),
+    ("presupuestos", "Presupuestos", "pie_chart", "Topes mensuales por categoría"),
+    ("calendario", "Calendario", "calendar_month", "Flujo diario y pagos programados"),
     ("recurrentes", "Recurrentes", "autorenew", "Suscripciones y planes a plazo fijo"),
     ("ahorros", "Ahorros", "savings", "Saldos y distribución de cuentas"),
+    ("catalogos", "Catálogos", "category", "Categorías y métodos de pago"),
 ]
 NAV_META = {key: (label, icon, desc) for key, label, icon, desc in NAV_ITEMS}
+FILTERED_TABS = {"resumen", "transacciones", "presupuestos"}
 
 
 def _get_storage_secret() -> str:
@@ -83,12 +93,16 @@ def dashboard_page():
                 )
         return
 
-    # Ensure planes_pago / cuotas_pago tables exist and all migrations are applied.
+    # Ensure tables exist and all idempotent migrations are applied.
     init_planes_tables()
+
+    saved_tab = str(app.storage.user.get("active_tab", "resumen"))
+    if saved_tab not in NAV_META:
+        saved_tab = "resumen"
 
     # ── Session UI State ─────────────────────────────────────────────────────
     state = {
-        "tab": "resumen",
+        "tab": saved_tab,
         "dark": dark_pref,
         "years": [],
         "periodos": [],
@@ -96,7 +110,9 @@ def dashboard_page():
         "tipo": "Todos",
         "df_todas": None,
         "ahorros": None,
-        "pending_cuotas": 0,
+        "due_cuotas": 0,
+        "por_revisar": 0,
+        "last_mtime": 0.0,
         "updating": False,
     }
 
@@ -104,9 +120,11 @@ def dashboard_page():
         mtime = db_mtime()
         df_todas, ahorros = cargar_datos(mtime)
         cuotas = cargar_cuotas(mtime)
+        state["last_mtime"] = mtime
         state["df_todas"] = df_todas
         state["ahorros"] = ahorros
-        state["pending_cuotas"] = len(cuotas)
+        state["due_cuotas"] = contar_cuotas_mes_o_vencidas(cuotas)
+        state["por_revisar"] = contar_por_revisar(df_todas)
 
         all_periodos = sorted(df_todas["mes_año"].dropna().unique(), reverse=True)
         years = sorted({p[:4] for p in all_periodos}, reverse=True)
@@ -143,6 +161,27 @@ def dashboard_page():
             state["tipo"],
         )
 
+    quick_tx_dialog = ui.dialog()
+    drawer = None  # assigned below when left_drawer is created
+
+    def navigate_to(tab_key: str):
+        if tab_key not in NAV_META:
+            return
+        if state["tab"] != tab_key:
+            state["tab"] = tab_key
+            app.storage.user["active_tab"] = tab_key
+            render_nav.refresh()
+            render_header_meta.refresh()
+            render_filter_bar.refresh()
+            render_content.refresh()
+        # Auto-close drawer on narrow/mobile viewports
+        ui.run_javascript(
+            "if (window.innerWidth < 1024) { "
+            "const b = document.querySelector('button[aria-label=\"Abrir menú\"]'); "
+            "const d = document.querySelector('.q-drawer--on-top'); "
+            "if (b && d) b.click(); }"
+        )
+
     # ── Refreshable Sections ─────────────────────────────────────────────────
     @ui.refreshable
     def render_nav():
@@ -155,26 +194,22 @@ def dashboard_page():
                 active = state["tab"] == key
                 cls = "lm-nav-item lm-nav-item-active" if active else "lm-nav-item"
 
-                def make_click(k=key):
-                    def _click():
-                        if state["tab"] != k:
-                            state["tab"] = k
-                            render_nav.refresh()
-                            render_header_meta.refresh()
-                            render_filter_bar.refresh()
-                            render_content.refresh()
-
-                    return _click
-
                 with ui.row().classes(
                     f"{cls} w-full items-center justify-between px-3.5 py-2.5 no-wrap"
-                ).on("click", make_click()):
+                ).on("click", lambda k=key: navigate_to(k)):
                     with ui.row().classes("items-center gap-3 no-wrap"):
                         ui.icon(icon, size="19px")
                         ui.label(label).classes("text-sm")
-                    if key == "recurrentes" and state["pending_cuotas"] > 0:
+                    if key == "recurrentes" and state["due_cuotas"] > 0:
                         ui.html(
-                            f'<span class="lm-pill lm-pill-gold lm-mono">{state["pending_cuotas"]}</span>',
+                            f'<span class="lm-pill lm-pill-gold lm-mono" title="Por vencer este mes">'
+                            f'{state["due_cuotas"]}</span>',
+                            sanitize=False,
+                        )
+                    elif key == "transacciones" and state["por_revisar"] > 0:
+                        ui.html(
+                            f'<span class="lm-pill lm-pill-gold lm-mono" title="Por revisar">'
+                            f'{state["por_revisar"]}</span>',
                             sanitize=False,
                         )
 
@@ -187,23 +222,31 @@ def dashboard_page():
                 ui.label(label).classes("text-lg font-extrabold tracking-tight leading-tight")
                 ui.label(desc).classes("text-xs hidden sm:block").style("color: var(--lm-muted);")
 
-            if state["tab"] in ("resumen", "transacciones"):
-                n_periodos = len(state["periodos"])
-                periodos_txt = (
-                    state["periodos"][0]
-                    if n_periodos == 1
-                    else (f"{n_periodos} periodos" if n_periodos > 1 else "Todos los periodos")
-                )
-                with ui.row().classes("items-center gap-2"):
+            with ui.row().classes("items-center gap-2.5"):
+                if state["tab"] in FILTERED_TABS:
+                    n_periodos = len(state["periodos"])
+                    periodos_txt = (
+                        state["periodos"][0]
+                        if n_periodos == 1
+                        else (f"{n_periodos} periodos" if n_periodos > 1 else "Todos")
+                    )
                     ui.html(
                         f'<span class="lm-pill lm-pill-teal lm-mono">'
-                        f"{len(df_filtered):,} mov. · {periodos_txt}</span>",
+                        f"{len(df_filtered):,} mov. · {esc(periodos_txt)}</span>",
                         sanitize=False,
                     )
 
+                ui.button(
+                    "Transacción",
+                    icon="add",
+                    on_click=lambda: open_transaction_dialog(quick_tx_dialog, handle_data_changed, None),
+                ).props('unelevated dense no-caps aria-label="Agregar transacción rápida"').classes(
+                    "rounded-xl px-3.5 py-1.5 text-xs font-semibold"
+                ).style(f"background-color: {BRAND_TEAL}; color: white;")
+
     @ui.refreshable
     def render_filter_bar():
-        if state["tab"] not in ("resumen", "transacciones"):
+        if state["tab"] not in FILTERED_TABS:
             return
 
         df_todas = state["df_todas"]
@@ -215,7 +258,6 @@ def dashboard_page():
         )
         quien_opciones = ["Todos"] + sorted(df_todas["quien"].dropna().unique().tolist())
 
-        # Ensure selected periodos stay within currently available filtered list
         valid_selected_periodos = [p for p in state["periodos"] if p in periodos_filtrados]
         if state["periodos"] and not valid_selected_periodos and periodos_filtrados:
             valid_selected_periodos = periodos_filtrados[:1]
@@ -230,7 +272,6 @@ def dashboard_page():
                 target = all_periodos[0]
             else:
                 idx = all_periodos.index(current)
-                # all_periodos is descending: older is idx+1, newer is idx-1
                 new_idx = idx - direction
                 if new_idx < 0 or new_idx >= len(all_periodos):
                     return
@@ -252,7 +293,6 @@ def dashboard_page():
         with ui.element("div").classes(
             "lm-filter-bar w-full px-4 py-3 mb-5 flex flex-wrap items-center gap-3"
         ):
-            # Month quick stepper (Lunch Money style)
             with ui.row().classes("items-center gap-1 no-wrap"):
                 prev_btn = ui.button(icon="chevron_left", on_click=lambda: step_month(-1)).props(
                     'flat round dense size=sm aria-label="Mes anterior"'
@@ -264,14 +304,12 @@ def dashboard_page():
                 ).tooltip("Mes siguiente")
                 next_btn.set_enabled(can_step_next)
 
-            # Year multi-select
             sel_year = (
                 ui.select(years, label="Año", multiple=True, value=list(state["years"]))
                 .props("outlined dense use-chips options-dense")
                 .classes("min-w-[130px] max-w-[200px]")
             )
 
-            # Month multi-select
             sel_mes = (
                 ui.select(
                     periodos_filtrados,
@@ -283,14 +321,12 @@ def dashboard_page():
                 .classes("min-w-[165px] max-w-[260px]")
             )
 
-            # Person selector
             sel_quien = (
                 ui.select(quien_opciones, label="Persona", value=state["quien"])
                 .props("outlined dense options-dense")
                 .classes("min-w-[135px]")
             )
 
-            # Type segmented control
             ui.element("div").classes("flex-1 hidden xl:block")
             toggle_tipo = ui.toggle(
                 TIPO_OPCIONES,
@@ -362,11 +398,29 @@ def dashboard_page():
                 state["quien"],
                 state["tipo"],
                 dark=state["dark"],
+                on_navigate=navigate_to,
             )
         elif tab == "transacciones":
             render_transacciones(
-                state["df_todas"],
                 df_filtered,
+                on_data_changed=handle_data_changed,
+                dark=state["dark"],
+            )
+        elif tab == "presupuestos":
+            n_p = len(state["periodos"]) if state["periodos"] else max(
+                1, int(df_filtered["mes_año"].dropna().nunique()) if not df_filtered.empty else 1
+            )
+            render_presupuestos(
+                df_filtered,
+                n_periodos=n_p,
+                on_data_changed=handle_data_changed,
+                dark=state["dark"],
+            )
+        elif tab == "calendario":
+            default_ym = state["periodos"][0] if state["periodos"] else None
+            render_calendario(
+                state["df_todas"],
+                default_ym=default_ym,
                 on_data_changed=handle_data_changed,
                 dark=state["dark"],
             )
@@ -376,14 +430,38 @@ def dashboard_page():
                 dark=state["dark"],
             )
         elif tab == "ahorros":
-            render_ahorros(state["ahorros"], dark=state["dark"])
+            render_ahorros(
+                state["ahorros"],
+                on_data_changed=handle_data_changed,
+                dark=state["dark"],
+            )
+        elif tab == "catalogos":
+            render_catalogos(
+                on_data_changed=handle_data_changed,
+                dark=state["dark"],
+            )
+
+    # ── Auto-detect external DB writes (e.g. sync_correos.py / auto-pago cron) ─
+    def check_external_db_changes():
+        try:
+            current_mtime = db_mtime()
+        except OSError:
+            return
+        if current_mtime != state["last_mtime"]:
+            reload_data(reset_default_period=False)
+            render_nav.refresh()
+            render_header_meta.refresh()
+            render_filter_bar.refresh()
+            render_content.refresh()
+            ui.notify("Nuevos datos detectados y actualizados.", type="info", position="top")
+
+    ui.timer(30.0, check_external_db_changes)
 
     # ── Left Sidebar (Lunch Money layout) ────────────────────────────────────
     with ui.left_drawer(value=True, top_corner=True, bordered=False).props(
         "width=252 breakpoint=1024"
     ).classes("lm-sidebar p-0 flex flex-col justify-between") as drawer:
         with ui.column().classes("w-full gap-0"):
-            # Brand header
             with ui.row().classes("w-full items-center gap-3 px-5 py-5 mb-2"):
                 with ui.element("div").classes(
                     "w-10 h-10 rounded-xl flex items-center justify-center shadow-sm shrink-0"
@@ -397,7 +475,6 @@ def dashboard_page():
 
             render_nav()
 
-        # Sidebar Footer Actions
         with ui.column().classes("w-full px-4 py-4 gap-1.5").style(
             "border-top: 1px solid var(--lm-border);"
         ):
@@ -442,9 +519,9 @@ def dashboard_page():
 
     # ── Top Sticky Header ────────────────────────────────────────────────────
     with ui.header(elevated=False).classes("lm-header px-5 py-3 flex items-center gap-3"):
-        ui.button(icon="menu", on_click=drawer.toggle).props("flat round dense").classes(
-            "lg:hidden"
-        )
+        ui.button(icon="menu", on_click=drawer.toggle).props(
+            'flat round dense aria-label="Abrir menú"'
+        ).classes("lg:hidden")
         render_header_meta()
 
     # ── Main Content Workspace ───────────────────────────────────────────────

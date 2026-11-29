@@ -1,7 +1,14 @@
 import hashlib
+import html
+from datetime import date
+from typing import Callable
+
 from nicegui import ui
 
-from config import APP_CSS, BRAND_GOLD, BRAND_TEAL, HEAD_HTML
+from config import APP_CSS, BRAND_GOLD, BRAND_TEAL, CLASIFICACIONES, CLASIFICACION_INGRESO, HEAD_HTML
+from data import actualizar_transaccion, agregar_transaccion, cargar_catalogos, lookup_id
+
+_CLASIFICACION_POSITIVA = set(CLASIFICACION_INGRESO)
 
 # Soft Lunch Money-inspired category pill palettes (bg_light, text_light, bg_dark, text_dark)
 _CATEGORY_PILL_STYLES = [
@@ -14,6 +21,11 @@ _CATEGORY_PILL_STYLES = [
     ("#FDF0E4", "#9A5218", "rgba(232,152,94,0.22)", "#FDBA74"),
     ("#FCEBF1", "#9B3357", "rgba(217,107,138,0.22)", "#F9A8D4"),
 ]
+
+
+def esc(value) -> str:
+    """Safely HTML-escape any value before rendering inside ui.html(..., sanitize=False)."""
+    return html.escape("" if value is None else str(value), quote=True)
 
 
 def apply_theme(dark: bool = False):
@@ -94,7 +106,7 @@ def kpi_card(
                 arrow = "▲" if is_positive_change else "▼"
             with ui.row().classes("items-center gap-2 flex-wrap"):
                 ui.html(
-                    f'<span class="{pill_cls} lm-mono">{arrow} {format_currency(delta, signed=True)}</span>',
+                    f'<span class="{pill_cls} lm-mono">{arrow} {esc(format_currency(delta, signed=True))}</span>',
                     sanitize=False,
                 )
                 ui.label(delta_label).classes("text-xs").style("color: var(--lm-muted);")
@@ -139,3 +151,166 @@ def empty_state(icon: str, title: str, subtitle: str):
             ui.icon(icon, size="26px")
         ui.label(title).classes("text-base font-bold")
         ui.label(subtitle).classes("text-sm max-w-md").style("color: var(--lm-muted);")
+
+
+def open_transaction_dialog(
+    dialog: ui.dialog,
+    on_saved: Callable[[], None],
+    row_data: dict | None = None,
+    default_date: str | None = None,
+):
+    """Open the shared Lunch Money-inspired Add / Edit Transaction modal."""
+    categorias, tipos_abono = cargar_catalogos(solo_activos=True)
+    categorias_all, tipos_abono_all = cargar_catalogos(solo_activos=False)
+    cat_nombres = categorias["nombre"].tolist()
+    abono_nombres = tipos_abono["nombre"].tolist()
+
+    is_edit = row_data is not None
+    dialog.clear()
+
+    default_fecha = (
+        str(row_data["fecha"])[:10]
+        if is_edit and row_data.get("fecha")
+        else (default_date or str(date.today()))
+    )
+    default_desc = str(row_data.get("descripcion") or "") if is_edit else ""
+    default_monto = abs(float(row_data["monto"])) if is_edit else 0.0
+    default_clas = (
+        row_data["clasificacion"]
+        if is_edit and row_data.get("clasificacion") in CLASIFICACIONES
+        else CLASIFICACIONES[0]
+    )
+    clas_options = list(CLASIFICACIONES)
+    if is_edit and row_data.get("clasificacion") and row_data["clasificacion"] not in clas_options:
+        clas_options.append(row_data["clasificacion"])
+        default_clas = row_data["clasificacion"]
+
+    # If editing a row whose category/method was archived, keep it selectable so saving doesn't break
+    if is_edit and row_data.get("categoria") and row_data["categoria"] not in cat_nombres:
+        if row_data["categoria"] in categorias_all["nombre"].tolist():
+            cat_nombres = [row_data["categoria"]] + cat_nombres
+    if is_edit and row_data.get("metodo_pago") and row_data["metodo_pago"] not in abono_nombres:
+        if row_data["metodo_pago"] in tipos_abono_all["nombre"].tolist():
+            abono_nombres = [row_data["metodo_pago"]] + abono_nombres
+
+    default_cat = (
+        row_data["categoria"]
+        if is_edit and row_data.get("categoria") in cat_nombres
+        else (cat_nombres[0] if cat_nombres else None)
+    )
+    default_abono = (
+        row_data["metodo_pago"]
+        if is_edit and row_data.get("metodo_pago") in abono_nombres
+        else (abono_nombres[0] if abono_nombres else None)
+    )
+    default_quien = (
+        ""
+        if not is_edit or str(row_data.get("quien") or "").strip() in ("", "—")
+        else str(row_data["quien"])
+    )
+
+    with dialog, ui.card().classes("lm-dialog-card w-full max-w-lg p-6 gap-0"):
+        with ui.row().classes("w-full items-center justify-between mb-5"):
+            with ui.row().classes("items-center gap-2.5"):
+                with ui.element("div").classes(
+                    "w-9 h-9 rounded-xl flex items-center justify-center"
+                ).style("background: var(--lm-teal-soft); color: var(--lm-teal);"):
+                    ui.icon("edit" if is_edit else "add", size="20px")
+                with ui.column().classes("gap-0"):
+                    ui.label(
+                        f"Editar transacción #{row_data['id']}" if is_edit else "Nueva transacción"
+                    ).classes("text-base font-bold")
+                    ui.label(
+                        "Actualiza los detalles de este movimiento"
+                        if is_edit
+                        else "Ingresa el monto en positivo; el signo se asigna según el tipo"
+                    ).classes("text-xs").style("color: var(--lm-muted);")
+            ui.button(icon="close", on_click=dialog.close).props("flat round dense")
+
+        with ui.element("div").classes("grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full"):
+            f_fecha = ui.date_input("Fecha", value=default_fecha).props("outlined dense").classes("w-full")
+            f_monto = ui.number(
+                "Monto ($)", value=default_monto, min=0.0, step=0.01, format="%.2f"
+            ).props("outlined dense prefix=$").classes("w-full")
+
+        f_desc = ui.input(
+            "Descripción", value=default_desc, placeholder="Ej. Supermercado, Café, Nómina..."
+        ).props("outlined dense").classes("w-full mt-3.5")
+
+        with ui.element("div").classes("grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full mt-3.5"):
+            f_clas = ui.select(clas_options, label="Clasificación", value=default_clas).props(
+                "outlined dense"
+            ).classes("w-full")
+            f_cat = ui.select(cat_nombres, label="Categoría", value=default_cat).props(
+                "outlined dense"
+            ).classes("w-full")
+            f_abono = ui.select(abono_nombres, label="Método de pago", value=default_abono).props(
+                "outlined dense"
+            ).classes("w-full")
+            f_quien = ui.input("Quién", value=default_quien, placeholder="Ej. Josue").props(
+                "outlined dense"
+            ).classes("w-full")
+
+        def save_tx():
+            fecha_val = (f_fecha.value or "").strip()
+            if not fecha_val:
+                ui.notify("La fecha es requerida.", type="warning")
+                return
+            if f_monto.value is None or float(f_monto.value) < 0:
+                ui.notify("Ingresa un monto válido.", type="warning")
+                return
+            if not f_cat.value or not f_abono.value:
+                ui.notify("Selecciona categoría y método de pago.", type="warning")
+                return
+
+            # The user always enters a positive amount; we apply the sign here based on
+            # classification so the DB contract (negative = expense, positive = income) is
+            # enforced in one place rather than scattered across callers.
+            monto_raw = abs(float(f_monto.value))
+            clas_val = str(f_clas.value)
+            monto_signed = monto_raw if clas_val in _CLASIFICACION_POSITIVA else -monto_raw
+            cat_id = lookup_id(categorias_all, str(f_cat.value))
+            abono_id = lookup_id(tipos_abono_all, str(f_abono.value))
+
+            if is_edit:
+                actualizar_transaccion(
+                    int(row_data["id"]),
+                    fecha_val,
+                    (f_desc.value or "").strip(),
+                    monto_signed,
+                    clas_val,
+                    cat_id,
+                    abono_id,
+                    (f_quien.value or "").strip(),
+                    revisado=1,
+                )
+                ui.notify("Transacción actualizada.", type="positive")
+            else:
+                agregar_transaccion(
+                    fecha_val,
+                    (f_desc.value or "").strip(),
+                    monto_signed,
+                    clas_val,
+                    cat_id,
+                    abono_id,
+                    (f_quien.value or "").strip(),
+                    revisado=1,
+                )
+                ui.notify("Transacción agregada.", type="positive")
+
+            dialog.close()
+            on_saved()
+
+        with ui.row().classes("w-full justify-end gap-2 mt-6"):
+            ui.button("Cancelar", on_click=dialog.close).props("flat no-caps").style(
+                "color: var(--lm-muted);"
+            )
+            ui.button(
+                "Guardar cambios" if is_edit else "Guardar transacción",
+                icon="check",
+                on_click=save_tx,
+            ).props("unelevated no-caps").classes("rounded-xl px-5 font-semibold").style(
+                f"background-color: {BRAND_TEAL}; color: white;"
+            )
+
+    dialog.open()

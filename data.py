@@ -39,10 +39,18 @@ def _add_months(d, n, day=None):
     return date(year, month, day)
 
 
+def lookup_id(df: pd.DataFrame, nombre: str) -> int:
+    """Return the integer ID for the row where df['nombre'] == nombre."""
+    matches = df.loc[df["nombre"] == nombre, "id"]
+    if matches.empty:
+        raise ValueError(f"Registro no encontrado en catálogo: {nombre}")
+    return int(matches.iloc[0])
+
+
 def db_mtime():
     """Current mtime of the DB file — used as the cache key for DB loaders
     so they re-query after any write, including ones from external processes
-    (e.g. the auto-pago cron), not just writes made through this app."""
+    (e.g. sync_correos.py or auto-pago cron), not just writes made through this app."""
     return os.path.getmtime(DB_PATH)
 
 
@@ -79,6 +87,13 @@ def ultima_edicion_codigo():
         return None
 
 
+def _connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(DB_PATH), timeout=15.0)
+    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
 @contextmanager
 def _db():
     """Open a DB connection, commit on success, always close, then clear cache.
@@ -88,7 +103,7 @@ def _db():
     nothing stale to evict.  The close() in `finally` ensures no connection leak even
     when the caller's code raises.
     """
-    conn = sqlite3.connect(str(DB_PATH))
+    conn = _connect()
     try:
         yield conn
         conn.commit()
@@ -99,7 +114,7 @@ def _db():
 
 @contextmanager
 def _db_read():
-    conn = sqlite3.connect(str(DB_PATH))
+    conn = _connect()
     try:
         yield conn
     finally:
@@ -107,14 +122,14 @@ def _db_read():
 
 
 def init_planes_tables():
-    """Create installment-plan tables if they don't exist, and run one-time migrations.
+    """Create app tables if they don't exist, and run idempotent one-time migrations.
 
     Called on every app start (cheap: SQLite no-ops the CREATE IF NOT EXISTS).
     Migrations use a try/except instead of IF NOT EXISTS because ALTER TABLE and
     DROP COLUMN have no conditional syntax in SQLite — the OperationalError signals
     that the migration was already applied in a prior run, so we silently skip it.
     """
-    conn = sqlite3.connect(str(DB_PATH))
+    conn = _connect()
     try:
         conn.executescript("""
         CREATE TABLE IF NOT EXISTS planes_pago (
@@ -143,6 +158,11 @@ def init_planes_tables():
             FOREIGN KEY(plan_id)        REFERENCES planes_pago(id),
             FOREIGN KEY(transaccion_id) REFERENCES transacciones(id)
         );
+        CREATE TABLE IF NOT EXISTS presupuestos (
+            categoria_id  INTEGER PRIMARY KEY,
+            monto_mensual REAL    NOT NULL DEFAULT 0,
+            FOREIGN KEY(categoria_id) REFERENCES categorias(id)
+        );
         """)
         for sql in [
             "ALTER TABLE planes_pago ADD COLUMN tipo TEXT DEFAULT 'plazo_fijo'",
@@ -154,9 +174,21 @@ def init_planes_tables():
                 conn.commit()
             except sqlite3.OperationalError:
                 pass  # already applied
+
+        # One-time migration for review queue: existing categorized transactions start
+        # reviewed (1), while future rows inserted by external scripts (e.g. sync_correos.py)
+        # automatically default to 0 ("Por revisar").
+        try:
+            conn.execute("ALTER TABLE transacciones ADD COLUMN revisado INTEGER NOT NULL DEFAULT 0")
+            conn.execute("UPDATE transacciones SET revisado = 1 WHERE categoria_id IS NOT NULL")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # already applied
     finally:
         conn.close()
 
+
+# ── Plans & Cuotas ────────────────────────────────────────────────────────────
 
 def crear_plan(nombre, monto_total, num_cuotas, monto_cuota,
                fecha_inicio, tipo_abono_id, categoria_id, clasificacion, quien,
@@ -244,6 +276,17 @@ def cargar_cuotas(mtime=None):
     return _cached_by_mtime("cuotas", mtime, _load).copy()
 
 
+def contar_cuotas_mes_o_vencidas(cuotas: pd.DataFrame, ref_date: date | None = None) -> int:
+    """Count unpaid cuotas due on or before the end of the current month."""
+    if cuotas.empty:
+        return 0
+    today = ref_date or date.today()
+    last_day = calendar.monthrange(today.year, today.month)[1]
+    cutoff = date(today.year, today.month, last_day).isoformat()
+    fechas = cuotas["fecha_programada"].astype(str).str.slice(0, 10)
+    return int((fechas <= cutoff).sum())
+
+
 def marcar_cuota_pagada(cuota_id, plan_id, plan_nombre, plan_tipo,
                          num_cuota, num_cuotas, monto_cuota,
                          fecha_pago, fecha_programada,
@@ -274,8 +317,8 @@ def marcar_cuota_pagada(cuota_id, plan_id, plan_nombre, plan_tipo,
         if crear_transaccion:
             cur.execute("""
                 INSERT INTO transacciones
-                    (fecha, monto, clasificacion, descripcion, quien, categoria_id, tipo_abono_id)
-                VALUES (?,?,?,?,?,?,?)
+                    (fecha, monto, clasificacion, descripcion, quien, categoria_id, tipo_abono_id, revisado)
+                VALUES (?,?,?,?,?,?,?,1)
             """, (str(fecha_pago), monto, clasificacion,
                   descripcion, quien or "", categoria_id, tipo_abono_id))
             transaccion_id = cur.lastrowid
@@ -303,6 +346,19 @@ def cancelar_plan(plan_id):
         conn.execute("UPDATE planes_pago SET activo=0 WHERE id=?", (plan_id,))
 
 
+def reactivar_plan(plan_id):
+    with _db() as conn:
+        conn.execute("UPDATE planes_pago SET activo=1 WHERE id=?", (plan_id,))
+
+
+def toggle_plan_auto_pago(plan_id: int, auto_pago: bool):
+    with _db() as conn:
+        conn.execute(
+            "UPDATE planes_pago SET auto_pago=? WHERE id=?",
+            (1 if auto_pago else 0, plan_id),
+        )
+
+
 def actualizar_plan_campos(plan_id, monto_cuota, tipo_abono_id, categoria_id, clasificacion, quien):
     """Persist field changes to the plan (affects all future payments)."""
     with _db() as conn:
@@ -312,6 +368,31 @@ def actualizar_plan_campos(plan_id, monto_cuota, tipo_abono_id, categoria_id, cl
             WHERE id=?
         """, (monto_cuota, tipo_abono_id, categoria_id, clasificacion, quien or "", plan_id))
 
+
+def actualizar_plan_completo(
+    plan_id: int,
+    nombre: str,
+    monto_cuota: float,
+    tipo_abono_id: int,
+    categoria_id: int,
+    clasificacion: str,
+    quien: str,
+    auto_pago: bool,
+):
+    """Edit plan metadata directly from the Recurrentes view."""
+    with _db() as conn:
+        conn.execute("""
+            UPDATE planes_pago
+            SET nombre=?, monto_cuota=?, tipo_abono_id=?, categoria_id=?,
+                clasificacion=?, quien=?, auto_pago=?
+            WHERE id=?
+        """, (
+            nombre, monto_cuota, tipo_abono_id, categoria_id,
+            clasificacion, quien or "", 1 if auto_pago else 0, plan_id,
+        ))
+
+
+# ── Core Transactions & Savings ───────────────────────────────────────────────
 
 def cargar_datos(mtime=None):
     """Load transactions and savings accounts, cached by DB mtime."""
@@ -324,6 +405,9 @@ def cargar_datos(mtime=None):
                 SELECT
                     t.id, t.fecha, t.monto, t.clasificacion,
                     t.descripcion, t.quien,
+                    COALESCE(t.revisado, 0) AS revisado,
+                    t.categoria_id,
+                    t.tipo_abono_id,
                     c.nombre  AS categoria,
                     ta.nombre AS metodo_pago,
                     ta.tipo   AS tipo_pago
@@ -346,36 +430,100 @@ def cargar_datos(mtime=None):
     return tx.copy(), ah.copy()
 
 
-def cargar_catalogos(mtime=None):
-    """Load categories and payment methods lookup tables."""
+def contar_por_revisar(df: pd.DataFrame) -> int:
+    """Count transactions that are either unreviewed (revisado == 0) or uncategorized."""
+    if df.empty:
+        return 0
+    unreviewed = df["revisado"].fillna(0).astype(int) == 0 if "revisado" in df.columns else False
+    uncat = df["categoria"].isna() | (df["categoria"].astype(str).str.strip() == "")
+    return int((unreviewed | uncat).sum())
+
+
+def cargar_catalogos(mtime=None, solo_activos: bool = True):
+    """Load categories and payment methods lookup tables.
+
+    When solo_activos=True (default for forms), only rows with activo=1 are returned.
+    """
     if mtime is None:
         mtime = db_mtime()
+    cache_key = "catalogos_activos" if solo_activos else "catalogos_todos"
 
     def _load():
         with _db_read() as conn:
-            categorias = pd.read_sql("SELECT id, nombre FROM categorias ORDER BY nombre", conn)
-            tipos_abono = pd.read_sql("SELECT id, nombre FROM tipos_abono ORDER BY nombre", conn)
+            where = "WHERE COALESCE(activo, 1) = 1" if solo_activos else ""
+            try:
+                categorias = pd.read_sql(
+                    f"SELECT id, nombre, COALESCE(activo, 1) AS activo FROM categorias {where} ORDER BY nombre",
+                    conn,
+                )
+            except Exception:
+                categorias = pd.read_sql(
+                    "SELECT id, nombre, 1 AS activo FROM categorias ORDER BY nombre",
+                    conn,
+                )
+            try:
+                tipos_abono = pd.read_sql(
+                    f"SELECT id, nombre, COALESCE(tipo, '') AS tipo, COALESCE(alias, '') AS alias, "
+                    f"COALESCE(activo, 1) AS activo FROM tipos_abono {where} ORDER BY nombre",
+                    conn,
+                )
+            except Exception:
+                tipos_abono = pd.read_sql(
+                    "SELECT id, nombre, '' AS tipo, '' AS alias, 1 AS activo FROM tipos_abono ORDER BY nombre",
+                    conn,
+                )
         return categorias, tipos_abono
 
-    cats, abonos = _cached_by_mtime("catalogos", mtime, _load)
+    cats, abonos = _cached_by_mtime(cache_key, mtime, _load)
     return cats.copy(), abonos.copy()
 
 
-def agregar_transaccion(fecha, descripcion, monto, clasificacion, categoria_id, tipo_abono_id, quien):
+def agregar_transaccion(
+    fecha, descripcion, monto, clasificacion, categoria_id, tipo_abono_id, quien, revisado: int = 1
+):
     with _db() as conn:
         conn.execute("""
-            INSERT INTO transacciones (fecha, monto, clasificacion, descripcion, quien, categoria_id, tipo_abono_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (fecha, monto, clasificacion, descripcion, quien, categoria_id, tipo_abono_id))
+            INSERT INTO transacciones
+                (fecha, monto, clasificacion, descripcion, quien, categoria_id, tipo_abono_id, revisado)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (fecha, monto, clasificacion, descripcion, quien, categoria_id, tipo_abono_id, revisado))
 
 
-def actualizar_transaccion(id, fecha, descripcion, monto, clasificacion, categoria_id, tipo_abono_id, quien):
+def actualizar_transaccion(
+    id, fecha, descripcion, monto, clasificacion, categoria_id, tipo_abono_id, quien, revisado: int = 1
+):
     with _db() as conn:
         conn.execute("""
             UPDATE transacciones
-            SET fecha=?, monto=?, clasificacion=?, descripcion=?, quien=?, categoria_id=?, tipo_abono_id=?
+            SET fecha=?, monto=?, clasificacion=?, descripcion=?, quien=?,
+                categoria_id=?, tipo_abono_id=?, revisado=?
             WHERE id=?
-        """, (fecha, monto, clasificacion, descripcion, quien, categoria_id, tipo_abono_id, id))
+        """, (fecha, monto, clasificacion, descripcion, quien, categoria_id, tipo_abono_id, revisado, id))
+
+
+def actualizar_categoria_transaccion(tx_id: int, categoria_id: int, marcar_revisado: bool = True):
+    """Quick 1-click recategorization for a transaction."""
+    with _db() as conn:
+        if marcar_revisado:
+            conn.execute(
+                "UPDATE transacciones SET categoria_id=?, revisado=1 WHERE id=?",
+                (categoria_id, tx_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE transacciones SET categoria_id=? WHERE id=?",
+                (categoria_id, tx_id),
+            )
+
+
+def marcar_transacciones_revisadas(ids: list[int], revisado: int = 1):
+    if not ids:
+        return
+    with _db() as conn:
+        conn.execute(
+            f"UPDATE transacciones SET revisado=? WHERE id IN ({','.join(['?'] * len(ids))})",
+            [revisado, *ids],
+        )
 
 
 def eliminar_transacciones(ids):
@@ -386,6 +534,120 @@ def eliminar_transacciones(ids):
             f"DELETE FROM transacciones WHERE id IN ({','.join(['?']*len(ids))})", ids
         )
 
+
+# ── Savings (Ahorros) CRUD ────────────────────────────────────────────────────
+
+def agregar_ahorro(nombre: str, banco: str, tipo_cuenta: str, saldo: float, fecha_actualizacion: str):
+    with _db() as conn:
+        conn.execute("""
+            INSERT INTO ahorros (nombre, banco, tipo_cuenta, saldo, fecha_actualizacion)
+            VALUES (?, ?, ?, ?, ?)
+        """, (nombre, banco, tipo_cuenta, saldo, fecha_actualizacion))
+
+
+def actualizar_ahorro(
+    ahorro_id: int, nombre: str, banco: str, tipo_cuenta: str, saldo: float, fecha_actualizacion: str
+):
+    with _db() as conn:
+        conn.execute("""
+            UPDATE ahorros
+            SET nombre=?, banco=?, tipo_cuenta=?, saldo=?, fecha_actualizacion=?
+            WHERE id=?
+        """, (nombre, banco, tipo_cuenta, saldo, fecha_actualizacion, ahorro_id))
+
+
+def eliminar_ahorro(ahorro_id: int):
+    with _db() as conn:
+        conn.execute("DELETE FROM ahorros WHERE id=?", (ahorro_id,))
+
+
+# ── Budgets (Presupuestos) ────────────────────────────────────────────────────
+
+def cargar_presupuestos(mtime=None) -> pd.DataFrame:
+    """Return all active categories paired with their monthly budget target (0 if unset)."""
+    if mtime is None:
+        mtime = db_mtime()
+
+    def _load():
+        with _db_read() as conn:
+            return pd.read_sql("""
+                SELECT c.id AS categoria_id,
+                       c.nombre AS categoria,
+                       COALESCE(pr.monto_mensual, 0.0) AS monto_mensual
+                FROM categorias c
+                LEFT JOIN presupuestos pr ON pr.categoria_id = c.id
+                WHERE COALESCE(c.activo, 1) = 1
+                ORDER BY c.nombre
+            """, conn)
+
+    return _cached_by_mtime("presupuestos", mtime, _load).copy()
+
+
+def guardar_presupuesto(categoria_id: int, monto_mensual: float):
+    with _db() as conn:
+        if monto_mensual <= 0:
+            conn.execute("DELETE FROM presupuestos WHERE categoria_id=?", (categoria_id,))
+        else:
+            conn.execute("""
+                INSERT INTO presupuestos (categoria_id, monto_mensual)
+                VALUES (?, ?)
+                ON CONFLICT(categoria_id) DO UPDATE SET monto_mensual = excluded.monto_mensual
+            """, (categoria_id, float(monto_mensual)))
+
+
+def guardar_presupuestos_lote(items: list[tuple[int, float]]):
+    """Save multiple (categoria_id, monto_mensual) entries in a single transaction."""
+    with _db() as conn:
+        for cat_id, monto in items:
+            if monto <= 0:
+                conn.execute("DELETE FROM presupuestos WHERE categoria_id=?", (cat_id,))
+            else:
+                conn.execute("""
+                    INSERT INTO presupuestos (categoria_id, monto_mensual)
+                    VALUES (?, ?)
+                    ON CONFLICT(categoria_id) DO UPDATE SET monto_mensual = excluded.monto_mensual
+                """, (cat_id, float(monto)))
+
+
+# ── Catalogs (Categorías & Tipos de Abono) CRUD ──────────────────────────────
+
+def agregar_categoria(nombre: str):
+    with _db() as conn:
+        conn.execute("INSERT INTO categorias (nombre, activo) VALUES (?, 1)", (nombre,))
+
+
+def actualizar_categoria(cat_id: int, nombre: str):
+    with _db() as conn:
+        conn.execute("UPDATE categorias SET nombre=? WHERE id=?", (nombre, cat_id))
+
+
+def toggle_categoria_activo(cat_id: int, activo: bool):
+    with _db() as conn:
+        conn.execute("UPDATE categorias SET activo=? WHERE id=?", (1 if activo else 0, cat_id))
+
+
+def agregar_tipo_abono(nombre: str, tipo: str, alias: str):
+    with _db() as conn:
+        conn.execute(
+            "INSERT INTO tipos_abono (nombre, tipo, alias, activo) VALUES (?, ?, ?, 1)",
+            (nombre, tipo, alias or None),
+        )
+
+
+def actualizar_tipo_abono(abono_id: int, nombre: str, tipo: str, alias: str):
+    with _db() as conn:
+        conn.execute(
+            "UPDATE tipos_abono SET nombre=?, tipo=?, alias=? WHERE id=?",
+            (nombre, tipo, alias or None, abono_id),
+        )
+
+
+def toggle_tipo_abono_activo(abono_id: int, activo: bool):
+    with _db() as conn:
+        conn.execute("UPDATE tipos_abono SET activo=? WHERE id=?", (1 if activo else 0, abono_id))
+
+
+# ── Filters & KPIs ────────────────────────────────────────────────────────────
 
 def aplicar_filtros(df, periodos, quien, tipo):
     if periodos:
@@ -402,7 +664,7 @@ def aplicar_filtros(df, periodos, quien, tipo):
 
 
 def calcular_kpis(df, df_todas=None, quien="Todos", tipo="Todos") -> dict:
-    """Compute cash/card KPIs and optional vs-prior-month deltas for a single selected month."""
+    """Compute cash/card KPIs, savings rate, and vs-prior-month deltas for a single selected month."""
     df_cash = df[df["metodo_pago"].isin(METODOS_EFECTIVO)]
     df_card = df[~df["metodo_pago"].isin(METODOS_EFECTIVO)]
 
@@ -411,9 +673,15 @@ def calcular_kpis(df, df_todas=None, quien="Todos", tipo="Todos") -> dict:
     balance = float(df_cash["monto"].sum())
     card_balance = float(df_card["monto"].sum())
 
+    # Overall savings rate using total income vs total outflows across all payment methods
+    all_ingresos = float(df[df["clasificacion"].isin(CLASIFICACION_INGRESO)]["monto"].sum())
+    all_egresos = float(abs(df[(df["clasificacion"].isin(CLASIFICACION_EGRESO)) & (df["monto"] < 0)]["monto"].sum()))
+    tasa_ahorro = ((all_ingresos - all_egresos) / all_ingresos * 100.0) if all_ingresos > 0 else None
+
     # Deltas are only meaningful against a single reference month; when the user has
     # multiple months selected there is no clear "prior period" to compare against.
     delta_ingresos = delta_egresos = delta_balance = delta_card = None
+    delta_tasa_ahorro = None
     periodo_prev = None
     if df_todas is not None and not df.empty:
         periodos_sel = sorted(df["mes_año"].dropna().unique())
@@ -433,11 +701,23 @@ def calcular_kpis(df, df_todas=None, quien="Todos", tipo="Todos") -> dict:
                 delta_balance = balance - float(df_prev_cash["monto"].sum())
                 delta_card = card_balance - float(df_prev_card["monto"].sum())
 
+                prev_all_ing = float(df_prev[df_prev["clasificacion"].isin(CLASIFICACION_INGRESO)]["monto"].sum())
+                prev_all_egr = float(
+                    abs(df_prev[(df_prev["clasificacion"].isin(CLASIFICACION_EGRESO)) & (df_prev["monto"] < 0)]["monto"].sum())
+                )
+                if tasa_ahorro is not None and prev_all_ing > 0:
+                    prev_rate = (prev_all_ing - prev_all_egr) / prev_all_ing * 100.0
+                    delta_tasa_ahorro = round(tasa_ahorro - prev_rate, 1)
+
     return {
         "total_ingresos": total_ingresos,
         "total_egresos": total_egresos,
         "balance": balance,
         "card_balance": card_balance,
+        "all_ingresos": all_ingresos,
+        "all_egresos": all_egresos,
+        "tasa_ahorro": round(tasa_ahorro, 1) if tasa_ahorro is not None else None,
+        "delta_tasa_ahorro": delta_tasa_ahorro,
         "delta_ingresos": round(delta_ingresos, 2) if delta_ingresos is not None else None,
         "delta_egresos": round(delta_egresos, 2) if delta_egresos is not None else None,
         "delta_balance": round(delta_balance, 2) if delta_balance is not None else None,
