@@ -48,10 +48,20 @@ def lookup_id(df: pd.DataFrame, nombre: str) -> int:
 
 
 def db_mtime():
-    """Current mtime of the DB file — used as the cache key for DB loaders
-    so they re-query after any write, including ones from external processes
-    (e.g. sync_correos.py or auto-pago cron), not just writes made through this app."""
-    return os.path.getmtime(DB_PATH)
+    """Latest mtime across the SQLite DB and its WAL/SHM sidecar files.
+
+    Used as the cache key and external-change detector so queries refresh after any
+    write from external processes (cli.py, sync_correos.py, auto-pago cron) even
+    before SQLite checkpoints the WAL file back into the main DB file.
+    """
+    mtimes = [os.path.getmtime(DB_PATH)]
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(f"{DB_PATH}{suffix}")
+        try:
+            mtimes.append(os.path.getmtime(sidecar))
+        except OSError:
+            pass
+    return max(mtimes)
 
 
 def limpiar_cache():
@@ -131,6 +141,10 @@ def init_planes_tables():
     """
     conn = _connect()
     try:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+        except sqlite3.OperationalError:
+            pass
         conn.executescript("""
         CREATE TABLE IF NOT EXISTS planes_pago (
             id            INTEGER PRIMARY KEY AUTOINCREMENT,

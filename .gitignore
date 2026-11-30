@@ -6,4 +6,6 @@ __pycache__/
 .nicegui/
 finanzas.db
 *.db
+*.db-wal
+*.db-shm
 *.log
