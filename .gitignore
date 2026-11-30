@@ -9,3 +9,5 @@ finanzas.db
 *.db-wal
 *.db-shm
 *.log
+.superpowers/
+*finanzas.db.bak*

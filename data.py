@@ -39,6 +39,14 @@ def _add_months(d, n, day=None):
     return date(year, month, day)
 
 
+def lookup_id(df: pd.DataFrame, nombre: str) -> int:
+    """Return the integer ID for the row where df['nombre'] == nombre."""
+    matches = df.loc[df["nombre"] == nombre, "id"]
+    if matches.empty:
+        raise ValueError(f"Registro no encontrado en catálogo: {nombre}")
+    return int(matches.iloc[0])
+
+
 def _next_dia_date(base, dia_cobro):
     """First dia_cobro-anchored date strictly after `base`.
 
