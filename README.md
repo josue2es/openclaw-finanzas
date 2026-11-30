@@ -168,14 +168,32 @@ Set up the cron job to call your OpenClaw auto-payment script daily — it reads
 
 ---
 
+## Agent CLI & Skill (`cli.py` + `SKILL.md`)
+
+For AI agents (OpenClaw / Hermes) or scripts running on the same server, use [cli.py](cli.py) instead of raw SQLite writes. It wraps [data.py](data.py) directly, enforces sign conventions and recurring-plan rules, outputs structured JSON, and works safely alongside the live dashboard via SQLite WAL mode:
+
+```bash
+cd /home/hermes/finanzas
+.venv/bin/python cli.py resumen --mes 2026-11
+.venv/bin/python cli.py agregar --monto 150 --desc "Costco" --categoria Supermercado --metodo "Visa Oro"
+.venv/bin/python cli.py por-revisar
+.venv/bin/python cli.py pagar-cuota --plan "Netflix"
+```
+
+See [SKILL.md](SKILL.md) for the complete command reference formatted as an Agent Skill (you can point your agent directly to `/home/hermes/finanzas/SKILL.md` or symlink it into your skills directory).
+
+---
+
 ## Directory structure
 
 ```
 /home/hermes/finanzas/
 ├── app.py                  # Entry point — NiceGUI shell, sidebar, filters, routing
+├── cli.py                  # Agent-friendly JSON CLI wrapper over data.py
+├── SKILL.md                # Agent Skill guide for cli.py workflows
 ├── config.py               # Env config, DB path, constants, Lunch Money theme & CSS
 ├── auth.py                 # Password check (.env), session auth, fail2ban logging, login UI
-├── data.py                 # SQLite reads/writes, mtime cache, KPI & filter logic
+├── data.py                 # SQLite reads/writes (WAL mode), mtime cache, KPI & filter logic
 ├── charts.py               # Eight theme-aware Plotly chart functions
 ├── ui_components.py        # Reusable KPI cards, chart cards, category pills, empty states
 ├── views/
