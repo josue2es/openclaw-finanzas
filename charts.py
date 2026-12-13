@@ -1,6 +1,6 @@
+"""Theme-aware Plotly chart builders returning declarative Plotly.js dicts directly."""
+
 import pandas as pd
-import plotly.express as px
-import plotly.graph_objects as go
 
 from config import (
     CHART_PALETTE,
@@ -10,14 +10,14 @@ from config import (
     get_chart_layout_pie,
     get_theme,
 )
+from tecnologia import TECH_CATEGORIAS, color_categoria_tech
 
 PLOTLY_CONFIG = {"displayModeBar": False, "responsive": True}
+_MONO = "Inconsolata, monospace"
 
 
-def _to_nicegui_figure(fig: go.Figure) -> dict:
-    d = fig.to_dict()
-    d["config"] = PLOTLY_CONFIG
-    return d
+def _figure(data: list[dict], layout: dict) -> dict:
+    return {"data": data, "layout": layout, "config": PLOTLY_CONFIG}
 
 
 def _egresos(df: pd.DataFrame) -> pd.DataFrame:
@@ -26,361 +26,262 @@ def _egresos(df: pd.DataFrame) -> pd.DataFrame:
     return df[(df["clasificacion"].isin(CLASIFICACION_EGRESO)) & (df["monto"] < 0)]
 
 
+def _horizontal_legend(t: dict, *, x: float = 0, xanchor: str = "left", traceorder: str | None = None) -> dict:
+    legend = {
+        "orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": xanchor, "x": x,
+        "bgcolor": "rgba(0,0,0,0)", "font": {"size": 11, "color": t["muted"]}, "title": {"text": ""},
+    }
+    if traceorder is not None:
+        legend["traceorder"] = traceorder
+    return legend
+
+
+def _total_annotations(items, t: dict, *, vertical: bool = False) -> list[dict]:
+    if vertical:
+        return [
+            {
+                "x": k, "y": float(v), "text": f"${v:,.0f}", "yanchor": "bottom",
+                "showarrow": False, "yshift": 2, "font": {"family": _MONO, "size": 11, "color": t["text"]},
+            }
+            for k, v in items if v > 0
+        ]
+    return [
+        {
+            "x": float(v), "y": k, "text": f"${v:,.0f}", "xanchor": "left",
+            "showarrow": False, "xshift": 6, "font": {"family": _MONO, "size": 12, "color": t["text"]},
+        }
+        for k, v in items
+    ]
+
+
+def _donut_chart(
+    labels: list[str], values: list[float], total: float, center_label: str, hole: float, dark: bool,
+) -> dict:
+    t = get_theme(dark)
+    trace = {
+        "type": "pie", "labels": labels, "values": values, "hole": hole,
+        "textposition": "outside", "textinfo": "percent+label",
+        "textfont": {"size": 11, "color": t["text"]},
+        "hovertemplate": "<b>%{label}</b><br>$%{value:,.2f} (%{percent})<extra></extra>",
+    }
+    layout = get_chart_layout_pie(dark)
+    layout["piecolorway"] = CHART_PALETTE
+    layout["showlegend"] = False
+    layout["annotations"] = [{
+        "text": (
+            f"<span style='font-size:11px;color:{t['muted']}'>{center_label}</span><br>"
+            f"<b style='font-family:Inconsolata,monospace;font-size:16px;color:{t['text']}'>${total:,.0f}</b>"
+        ),
+        "x": 0.5, "y": 0.5, "showarrow": False,
+    }]
+    return _figure([trace], layout)
+
+
 # 1 - Egresos por Tipo de Pago y Categoría
 def grafica_metodo_pago(df: pd.DataFrame, dark: bool = False) -> dict | None:
-    egresos = _egresos(df).copy()
+    egresos = _egresos(df)
     if egresos.empty:
         return None
-    egresos["monto"] = egresos["monto"].abs()
-    egresos["categoria"] = egresos["categoria"].fillna("Sin categoría")
-    egresos["metodo_pago"] = egresos["metodo_pago"].fillna("Sin método")
-
+    grouped = (
+        pd.DataFrame({
+            "metodo_pago": egresos["metodo_pago"].fillna("Sin método"),
+            "categoria": egresos["categoria"].fillna("Sin categoría"),
+            "monto": egresos["monto"].abs(),
+        })
+        .groupby(["metodo_pago", "categoria"], sort=False)["monto"]
+        .sum()
+        .reset_index()
+    )
     # Sort ascending so that Plotly (bottom-to-top) renders the largest bar at the top
-    totals = egresos.groupby("metodo_pago")["monto"].sum().sort_values(ascending=True)
-    orden = totals.index.tolist()
+    totals = grouped.groupby("metodo_pago")["monto"].sum().sort_values(ascending=True)
     t = get_theme(dark)
 
-    fig = px.bar(
-        egresos,
-        x="monto",
-        y="metodo_pago",
-        color="categoria",
-        orientation="h",
-        barmode="stack",
-        labels={"monto": "Total ($)", "metodo_pago": "", "categoria": "Categoría"},
-        category_orders={"metodo_pago": orden},
-        color_discrete_sequence=CHART_PALETTE,
-    )
+    traces = [
+        {
+            "type": "bar", "orientation": "h", "name": str(cat),
+            "x": sub["monto"].tolist(), "y": sub["metodo_pago"].tolist(),
+            "marker": {"color": CHART_PALETTE[idx % len(CHART_PALETTE)], "line": {"width": 0}},
+            "hovertemplate": "<b>%{y}</b> · %{fullData.name}<br>$%{x:,.2f}<extra></extra>",
+        }
+        for idx, (cat, sub) in enumerate(grouped.groupby("categoria", sort=False))
+    ]
     layout = get_chart_layout(dark)
-    layout["margin"] = dict(l=12, r=56, t=12, b=16)
-    layout["legend"] = dict(
-        orientation="h",
-        yanchor="bottom",
-        y=1.02,
-        xanchor="left",
-        x=0,
-        bgcolor="rgba(0,0,0,0)",
-        font=dict(size=11, color=t["muted"]),
-        title_text="",
-    )
-    fig.update_layout(**layout)
-    fig.update_traces(
-        marker_line_width=0,
-        hovertemplate="<b>%{y}</b> · %{fullData.name}<br>$%{x:,.2f}<extra></extra>",
-    )
-    # Plotly stacked bars don't show a grand total automatically — add one annotation
-    # per bar at its right edge so the reader sees the full spend per payment method.
-    for metodo, total in totals.items():
-        fig.add_annotation(
-            x=total,
-            y=metodo,
-            text=f"${total:,.0f}",
-            xanchor="left",
-            showarrow=False,
-            font=dict(family="Inconsolata, monospace", size=12, color=t["text"]),
-            xshift=6,
-        )
-    return _to_nicegui_figure(fig)
+    layout["barmode"] = "stack"
+    layout["margin"] = {"l": 12, "r": 56, "t": 12, "b": 16}
+    layout["xaxis"] = {**layout["xaxis"], "title": {"text": "Total ($)"}}
+    layout["yaxis"] = {**layout["yaxis"], "categoryorder": "array", "categoryarray": totals.index.tolist()}
+    layout["legend"] = _horizontal_legend(t)
+    # Plotly stacked bars don't show a grand total automatically — annotate each bar's right edge.
+    layout["annotations"] = _total_annotations(totals.items(), t)
+    return _figure(traces, layout)
 
 
 # 2 - Balance por Tipo de Pago
 def grafica_metodo_pago_tipo(df: pd.DataFrame, dark: bool = False) -> dict | None:
     if df.empty:
         return None
-    tmp = df.copy()
-    tmp["metodo_pago"] = tmp["metodo_pago"].fillna("Sin método")
-    balance = tmp.groupby("metodo_pago")["monto"].sum().reset_index()
-    balance = balance.sort_values("monto", ascending=True)
+    balance = df["monto"].groupby(df["metodo_pago"].fillna("Sin método")).sum().sort_values(ascending=True)
+    vals = [float(v) for v in balance.tolist()]
     t = get_theme(dark)
-    colors = [t["ingreso"] if v >= 0 else t["egreso"] for v in balance["monto"]]
-
-    def _fmt(v: float) -> str:
-        return f"-${abs(v):,.0f}" if v < 0 else f"${v:,.0f}"
-
-    min_v = float(balance["monto"].min())
-    max_v = float(balance["monto"].max())
+    min_v, max_v = min(vals), max(vals)
     span = max(abs(min_v), abs(max_v), 1.0)
     x_min = min(0.0, min_v) - (span * 0.24 if min_v < 0 else 0.0)
     x_max = max(0.0, max_v) + (span * 0.20 if max_v > 0 else 0.0)
 
-    fig = go.Figure(
-        go.Bar(
-            x=balance["monto"],
-            y=balance["metodo_pago"],
-            orientation="h",
-            marker_color=colors,
-            marker_line_width=0,
-            text=balance["monto"].apply(_fmt),
-            textposition="outside",
-            textfont=dict(family="Inconsolata, monospace", size=12, color=t["text"]),
-            hovertemplate="<b>%{y}</b><br>Balance: $%{x:,.2f}<extra></extra>",
-            cliponaxis=False,
-        )
-    )
+    trace = {
+        "type": "bar", "orientation": "h", "x": vals, "y": balance.index.tolist(),
+        "marker": {"color": [t["ingreso"] if v >= 0 else t["egreso"] for v in vals], "line": {"width": 0}},
+        "text": [f"-${abs(v):,.0f}" if v < 0 else f"${v:,.0f}" for v in vals],
+        "textposition": "outside", "textfont": {"family": _MONO, "size": 12, "color": t["text"]},
+        "hovertemplate": "<b>%{y}</b><br>Balance: $%{x:,.2f}<extra></extra>", "cliponaxis": False,
+    }
     layout = get_chart_layout(dark)
-    layout["margin"] = dict(l=12, r=32, t=12, b=24)
-    layout["xaxis"] = dict(
-        **layout["xaxis"],
-        range=[x_min, x_max],
-    )
-    layout["yaxis"] = dict(
-        **layout["yaxis"],
-        automargin=True,
-        ticksuffix="  ",
-    )
-    fig.update_layout(xaxis_title="Balance ($)", **layout)
-    fig.add_vline(x=0, line_width=1, line_color=t["border"])
-    return _to_nicegui_figure(fig)
+    layout["margin"] = {"l": 12, "r": 32, "t": 12, "b": 24}
+    layout["xaxis"] = {**layout["xaxis"], "title": {"text": "Balance ($)"}, "range": [x_min, x_max]}
+    layout["yaxis"] = {**layout["yaxis"], "automargin": True, "ticksuffix": "  "}
+    layout["shapes"] = [{
+        "type": "line", "x0": 0, "x1": 0, "y0": 0, "y1": 1,
+        "xref": "x", "yref": "paper", "line": {"width": 1, "color": t["border"]},
+    }]
+    return _figure([trace], layout)
 
 
 # 3 - Ingresos vs Gastos por Periodo
 def grafica_ingresos_vs_egresos(df: pd.DataFrame, dark: bool = False) -> dict | None:
     if df.empty:
         return None
-    ing = df[df["clasificacion"].isin(CLASIFICACION_INGRESO)].groupby("mes_año")["monto"].sum().reset_index()
-    ing["tipo"] = "Ingresos"
-    gas = _egresos(df).groupby("mes_año")["monto"].sum().abs().reset_index()
-    gas["tipo"] = "Gastos"
-    resumen = pd.concat([ing, gas], ignore_index=True)
-    if resumen.empty:
+    ing = df[df["clasificacion"].isin(CLASIFICACION_INGRESO)].groupby("mes_año")["monto"].sum().sort_index()
+    gas = _egresos(df).groupby("mes_año")["monto"].sum().abs().sort_index()
+    if ing.empty and gas.empty:
         return None
 
-    resumen = resumen.sort_values("mes_año")
     t = get_theme(dark)
-    fig = px.bar(
-        resumen,
-        x="mes_año",
-        y="monto",
-        color="tipo",
-        barmode="group",
-        color_discrete_map={"Ingresos": t["ingreso"], "Gastos": t["egreso"]},
-        labels={"monto": "Monto ($)", "mes_año": "", "tipo": ""},
-    )
+    traces = [
+        {
+            "type": "bar", "name": label, "x": series.index.tolist(), "y": series.tolist(),
+            "marker": {"color": color, "line": {"width": 0}}, "opacity": 0.92,
+            "texttemplate": "$%{y:,.0f}", "textposition": "outside",
+            "textfont": {"family": _MONO, "size": 11, "color": t["text"]},
+            "hovertemplate": "<b>%{x}</b> · %{fullData.name}<br>$%{y:,.2f}<extra></extra>",
+            "cliponaxis": False,
+        }
+        for label, series, color in (("Ingresos", ing, t["ingreso"]), ("Gastos", gas, t["egreso"]))
+        if not series.empty
+    ]
+    periodos = sorted(set(ing.index.tolist()) | set(gas.index.tolist()))
     layout = get_chart_layout(dark)
-    layout["xaxis"] = dict(**layout["xaxis"], type="category")
-    layout["legend"] = dict(
-        orientation="h",
-        yanchor="bottom",
-        y=1.02,
-        xanchor="right",
-        x=1,
-        bgcolor="rgba(0,0,0,0)",
-        font=dict(size=11, color=t["muted"]),
-        title_text="",
-    )
-    fig.update_layout(**layout)
-    fig.update_traces(
-        marker_line_width=0,
-        opacity=0.92,
-        texttemplate="$%{y:,.0f}",
-        textposition="outside",
-        textfont=dict(family="Inconsolata, monospace", size=11, color=t["text"]),
-        hovertemplate="<b>%{x}</b> · %{fullData.name}<br>$%{y:,.2f}<extra></extra>",
-        cliponaxis=False,
-    )
-    return _to_nicegui_figure(fig)
+    layout["barmode"] = "group"
+    layout["xaxis"] = {**layout["xaxis"], "type": "category", "categoryorder": "array", "categoryarray": periodos}
+    layout["yaxis"] = {**layout["yaxis"], "title": {"text": "Monto ($)"}}
+    layout["legend"] = _horizontal_legend(t, x=1, xanchor="right")
+    return _figure(traces, layout)
 
 
 # 4 - Egresos por Categoría
 def grafica_egresos_por_categoria(df: pd.DataFrame, dark: bool = False) -> dict | None:
-    eg = _egresos(df).copy()
+    eg = _egresos(df)
     if eg.empty:
         return None
-    eg["categoria"] = eg["categoria"].fillna("Sin categoría")
-    por_cat = eg.groupby("categoria")["monto"].sum().abs().sort_values(ascending=False).reset_index()
-    total = float(por_cat["monto"].sum())
-    t = get_theme(dark)
-
-    fig = px.pie(
-        por_cat,
-        values="monto",
-        names="categoria",
-        hole=0.6,
-        color_discrete_sequence=CHART_PALETTE,
-    )
-    fig.update_traces(
-        textposition="outside",
-        textinfo="percent+label",
-        textfont=dict(size=11, color=t["text"]),
-        hovertemplate="<b>%{label}</b><br>$%{value:,.2f} (%{percent})<extra></extra>",
-    )
-    layout = get_chart_layout_pie(dark)
-    layout["showlegend"] = False
-    layout["annotations"] = [
-        dict(
-            text=f"<span style='font-size:11px;color:{t['muted']}'>Total</span><br>"
-                 f"<b style='font-family:Inconsolata,monospace;font-size:16px;color:{t['text']}'>${total:,.0f}</b>",
-            x=0.5,
-            y=0.5,
-            showarrow=False,
-        )
-    ]
-    fig.update_layout(**layout)
-    return _to_nicegui_figure(fig)
+    por_cat = eg["monto"].groupby(eg["categoria"].fillna("Sin categoría")).sum().abs().sort_values(ascending=False)
+    return _donut_chart(por_cat.index.tolist(), por_cat.tolist(), float(por_cat.sum()), "Total", 0.6, dark)
 
 
 # 5 - Balance Neto Mensual
 def grafica_tendencia_mensual(df: pd.DataFrame, dark: bool = False) -> dict | None:
     if df.empty:
         return None
-    ing = df[df["clasificacion"].isin(CLASIFICACION_INGRESO)].groupby("mes_año")["monto"].sum().rename("ingreso")
-    gas = _egresos(df).groupby("mes_año")["monto"].sum().abs().rename("egreso")
-    mensual = pd.concat([ing, gas], axis=1).fillna(0).reset_index()
-    if mensual.empty:
+    ing = df[df["clasificacion"].isin(CLASIFICACION_INGRESO)].groupby("mes_año")["monto"].sum()
+    gas = _egresos(df).groupby("mes_año")["monto"].sum().abs()
+    if ing.empty and gas.empty:
         return None
 
-    mensual["balance"] = mensual["ingreso"] - mensual["egreso"]
-    mensual = mensual.sort_values("mes_año")
+    periodos = sorted(set(ing.index.tolist()) | set(gas.index.tolist()))
     t = get_theme(dark)
-
-    fig = go.Figure()
-    fig.add_trace(
-        go.Scatter(
-            x=mensual["mes_año"],
-            y=mensual["balance"],
-            mode="lines+markers",
-            line=dict(color=t["neutro"], width=2.8, shape="spline", smoothing=0.5),
-            marker=dict(size=9, color=t["neutro"], line=dict(color=t["surface"], width=2)),
-            fill="tozeroy",
-            fillcolor="rgba(68,149,140,0.14)" if not dark else "rgba(85,179,168,0.18)",
-            name="Balance",
-            hovertemplate="<b>%{x}</b><br>Balance: $%{y:,.2f}<extra></extra>",
-        )
-    )
-    fig.add_hline(y=0, line_dash="dash", line_color=t["border"], opacity=0.9)
+    trace = {
+        "type": "scatter", "x": periodos, "y": [float(ing.get(p, 0.0) - gas.get(p, 0.0)) for p in periodos],
+        "mode": "lines+markers",
+        "line": {"color": t["neutro"], "width": 2.8, "shape": "spline", "smoothing": 0.5},
+        "marker": {"size": 9, "color": t["neutro"], "line": {"color": t["surface"], "width": 2}},
+        "fill": "tozeroy", "fillcolor": "rgba(68,149,140,0.14)" if not dark else "rgba(85,179,168,0.18)",
+        "name": "Balance", "hovertemplate": "<b>%{x}</b><br>Balance: $%{y:,.2f}<extra></extra>",
+    }
     layout = get_chart_layout(dark)
-    layout["xaxis"] = dict(**layout["xaxis"], type="category")
-    fig.update_layout(
-        xaxis_title="",
-        yaxis_title="Balance ($)",
-        showlegend=False,
-        **layout,
-    )
-    return _to_nicegui_figure(fig)
+    layout["xaxis"] = {**layout["xaxis"], "type": "category", "title": {"text": ""}}
+    layout["yaxis"] = {**layout["yaxis"], "title": {"text": "Balance ($)"}}
+    layout["showlegend"] = False
+    layout["shapes"] = [{
+        "type": "line", "x0": 0, "x1": 1, "y0": 0, "y1": 0,
+        "xref": "paper", "yref": "y", "opacity": 0.9, "line": {"dash": "dash", "color": t["border"]},
+    }]
+    return _figure([trace], layout)
 
 
 # 6 - Top Categorías de Gasto
 def grafica_top_categorias(df: pd.DataFrame, dark: bool = False) -> dict | None:
-    eg = _egresos(df).copy()
+    eg = _egresos(df)
     if eg.empty:
         return None
-    eg["categoria"] = eg["categoria"].fillna("Sin categoría")
-    top = (
-        eg.groupby("categoria")["monto"]
-        .sum()
-        .abs()
-        .sort_values(ascending=False)
-        .head(8)
-        .reset_index()
-    )
+    top = eg["monto"].groupby(eg["categoria"].fillna("Sin categoría")).sum().abs().sort_values(ascending=False).head(8)
+    vals = top.tolist()
     t = get_theme(dark)
-
-    fig = px.bar(
-        top,
-        x="monto",
-        y="categoria",
-        orientation="h",
-        labels={"monto": "Total ($)", "categoria": ""},
-        color="monto",
-        color_continuous_scale=[[0, "#F3B3A6" if not dark else "#7C332B"], [1, t["egreso"]]],
-    )
+    trace = {
+        "type": "bar", "orientation": "h", "x": vals, "y": top.index.tolist(),
+        "marker": {"color": vals, "coloraxis": "coloraxis", "line": {"width": 0}},
+        "text": vals, "texttemplate": "$%{x:,.0f}", "textposition": "outside",
+        "textfont": {"family": _MONO, "size": 12, "color": t["text"]},
+        "hovertemplate": "<b>%{y}</b><br>$%{x:,.2f}<extra></extra>",
+        "cliponaxis": False, "showlegend": False,
+    }
     layout = get_chart_layout(dark)
-    layout["margin"] = dict(l=12, r=56, t=12, b=16)
-    layout["yaxis"] = dict(
-        categoryorder="total ascending",
-        gridcolor=t["grid"],
-        linecolor=t["border"],
-        tickfont=dict(color=t["muted"], size=11),
-    )
-    fig.update_layout(**layout, coloraxis_showscale=False)
-    fig.update_traces(
-        marker_line_width=0,
-        text=top["monto"],
-        texttemplate="$%{x:,.0f}",
-        textposition="outside",
-        textfont=dict(family="Inconsolata, monospace", size=12, color=t["text"]),
-        hovertemplate="<b>%{y}</b><br>$%{x:,.2f}<extra></extra>",
-        cliponaxis=False,
-    )
-    return _to_nicegui_figure(fig)
+    layout["margin"] = {"l": 12, "r": 56, "t": 12, "b": 16}
+    layout["xaxis"] = {**layout["xaxis"], "title": {"text": "Total ($)"}}
+    layout["yaxis"] = {
+        "categoryorder": "total ascending", "gridcolor": t["grid"],
+        "linecolor": t["border"], "tickfont": {"color": t["muted"], "size": 11},
+    }
+    layout["coloraxis"] = {
+        "colorscale": [[0, "#F3B3A6" if not dark else "#7C332B"], [1, t["egreso"]]], "showscale": False,
+    }
+    return _figure([trace], layout)
 
 
 # 7 - Ahorros: Saldo por Cuenta
 def grafica_ahorros_barra(ahorros: pd.DataFrame, dark: bool = False) -> dict | None:
     if ahorros.empty:
         return None
+    sorted_ah = ahorros.sort_values("saldo", ascending=False)
     t = get_theme(dark)
-    fig = px.bar(
-        ahorros.sort_values("saldo", ascending=False),
-        x="nombre",
-        y="saldo",
-        color="banco",
-        labels={"saldo": "Saldo ($)", "nombre": "", "banco": "Banco"},
-        color_discrete_sequence=CHART_PALETTE,
-    )
+    traces = [
+        {
+            "type": "bar", "name": "" if pd.isna(banco) else str(banco),
+            "x": sub["nombre"].tolist(), "y": sub["saldo"].tolist(),
+            "marker": {"color": CHART_PALETTE[idx % len(CHART_PALETTE)], "line": {"width": 0}},
+            "texttemplate": "$%{y:,.0f}", "textposition": "outside",
+            "textfont": {"family": _MONO, "size": 11, "color": t["text"]},
+            "hovertemplate": "<b>%{x}</b> (%{fullData.name})<br>$%{y:,.2f}<extra></extra>",
+            "cliponaxis": False,
+        }
+        for idx, (banco, sub) in enumerate(sorted_ah.groupby("banco", sort=False, dropna=False))
+    ]
     layout = get_chart_layout(dark)
-    layout["legend"] = dict(
-        orientation="h",
-        yanchor="bottom",
-        y=1.02,
-        xanchor="right",
-        x=1,
-        bgcolor="rgba(0,0,0,0)",
-        font=dict(size=11, color=t["muted"]),
-        title_text="",
-    )
-    fig.update_layout(**layout)
-    fig.update_traces(
-        marker_line_width=0,
-        texttemplate="$%{y:,.0f}",
-        textposition="outside",
-        textfont=dict(family="Inconsolata, monospace", size=11, color=t["text"]),
-        hovertemplate="<b>%{x}</b> (%{fullData.name})<br>$%{y:,.2f}<extra></extra>",
-        cliponaxis=False,
-    )
-    return _to_nicegui_figure(fig)
+    layout["barmode"] = "relative"
+    layout["xaxis"] = {**layout["xaxis"], "categoryorder": "array", "categoryarray": sorted_ah["nombre"].tolist()}
+    layout["yaxis"] = {**layout["yaxis"], "title": {"text": "Saldo ($)"}}
+    layout["legend"] = _horizontal_legend(t, x=1, xanchor="right")
+    return _figure(traces, layout)
 
 
 # 8 - Ahorros: Distribución
 def grafica_ahorros_donut(ahorros: pd.DataFrame, dark: bool = False) -> dict | None:
     if ahorros.empty:
         return None
-    total = float(ahorros["saldo"].sum())
-    t = get_theme(dark)
-    fig = px.pie(
-        ahorros,
-        values="saldo",
-        names="nombre",
-        hole=0.58,
-        color_discrete_sequence=CHART_PALETTE,
-    )
-    fig.update_traces(
-        textposition="outside",
-        textinfo="percent+label",
-        textfont=dict(size=11, color=t["text"]),
-        hovertemplate="<b>%{label}</b><br>$%{value:,.2f} (%{percent})<extra></extra>",
-    )
-    layout = get_chart_layout_pie(dark)
-    layout["showlegend"] = False
-    layout["annotations"] = [
-        dict(
-            text=f"<span style='font-size:11px;color:{t['muted']}'>Ahorros</span><br>"
-                 f"<b style='font-family:Inconsolata,monospace;font-size:16px;color:{t['text']}'>${total:,.0f}</b>",
-            x=0.5,
-            y=0.5,
-            showarrow=False,
-        )
-    ]
-    fig.update_layout(**layout)
-    return _to_nicegui_figure(fig)
+    return _donut_chart(ahorros["nombre"].tolist(), ahorros["saldo"].tolist(), float(ahorros["saldo"].sum()), "Ahorros", 0.58, dark)
 
 
 # ── Tecnología & IA ───────────────────────────────────────────────────────────
 
 def _tech_categorias_ordenadas(categorias) -> list[str]:
     """Standard tech categories in their fixed order, then any custom ones alphabetically."""
-    from tecnologia import TECH_CATEGORIAS
-
     presentes = set(categorias)
     return [c for c in TECH_CATEGORIAS if c in presentes] + sorted(presentes - set(TECH_CATEGORIAS))
 
@@ -391,8 +292,6 @@ def grafica_tech_mensual(df_tech: pd.DataFrame, meses: list[str], dark: bool = F
     `df_tech` comes from data.gastos_tech(); `meses` is the full list of YYYY-MM periods to
     show (months with no spend still appear as an empty slot so gaps are visible).
     """
-    from tecnologia import color_categoria_tech
-
     sub = df_tech[df_tech["mes_año"].isin(meses)]
     if sub.empty:
         return None
@@ -400,43 +299,30 @@ def grafica_tech_mensual(df_tech: pd.DataFrame, meses: list[str], dark: bool = F
     pivot = (
         sub.groupby(["mes_año", "categoria"])["gasto"].sum().unstack(fill_value=0.0).reindex(meses, fill_value=0.0)
     )
-    fig = go.Figure()
-    for cat in _tech_categorias_ordenadas(pivot.columns):
-        fig.add_trace(
-            go.Bar(
-                x=pivot.index,
-                y=pivot[cat],
-                name=cat,
-                marker_color=color_categoria_tech(cat, dark),
-                # 2px surface-colored outline = visual gap between stacked segments
-                marker_line=dict(width=2, color=t["surface"]),
-                hovertemplate="<b>%{x}</b> · " + cat + "<br>$%{y:,.2f}<extra></extra>",
-            )
-        )
-    totals = pivot.sum(axis=1)
-    for mes, total in totals.items():
-        if total > 0:
-            fig.add_annotation(
-                x=mes, y=total, text=f"${total:,.0f}", yanchor="bottom", showarrow=False, yshift=2,
-                font=dict(family="Inconsolata, monospace", size=11, color=t["text"]),
-            )
+    x_vals = pivot.index.tolist()
+    traces = [
+        {
+            "type": "bar", "x": x_vals, "y": pivot[cat].tolist(), "name": cat,
+            # 2px surface-colored outline = visual gap between stacked segments
+            "marker": {"color": color_categoria_tech(cat, dark), "line": {"width": 2, "color": t["surface"]}},
+            "hovertemplate": f"<b>%{{x}}</b> · {cat}<br>$%{{y:,.2f}}<extra></extra>",
+        }
+        for cat in _tech_categorias_ordenadas(pivot.columns)
+    ]
     layout = get_chart_layout(dark)
-    layout["xaxis"] = dict(**layout["xaxis"], type="category")
-    layout["yaxis"] = dict(**layout["yaxis"], tickprefix="$", rangemode="tozero")
-    layout["legend"] = dict(
-        orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0,
-        bgcolor="rgba(0,0,0,0)", font=dict(size=11, color=t["muted"]), title_text="",
-        traceorder="normal",  # same order as the fixed category palette
-    )
-    layout["margin"] = dict(l=12, r=16, t=40, b=16)
-    fig.update_layout(**layout, barmode="stack", bargap=0.35, barcornerradius=4)
-    return _to_nicegui_figure(fig)
+    layout["xaxis"] = {**layout["xaxis"], "type": "category"}
+    layout["yaxis"] = {**layout["yaxis"], "tickprefix": "$", "rangemode": "tozero"}
+    layout["legend"] = _horizontal_legend(t, traceorder="normal")
+    layout["margin"] = {"l": 12, "r": 16, "t": 40, "b": 16}
+    layout["barmode"] = "stack"
+    layout["bargap"] = 0.35
+    layout["barcornerradius"] = 4
+    layout["annotations"] = _total_annotations(pivot.sum(axis=1).items(), t, vertical=True)
+    return _figure(traces, layout)
 
 
 def grafica_tech_proveedores(df_tech: pd.DataFrame, dark: bool = False, top_n: int = 12) -> dict | None:
     """Horizontal bars: spend per provider in the period, colored by tech category."""
-    from tecnologia import color_categoria_tech
-
     if df_tech.empty:
         return None
     t = get_theme(dark)
@@ -450,31 +336,23 @@ def grafica_tech_proveedores(df_tech: pd.DataFrame, dark: bool = False, top_n: i
         totales = por_prov.groupby("proveedor")["gasto"].sum().sort_values(ascending=False)
     orden = totales.index.tolist()[::-1]  # Plotly draws bottom→top: largest on top
 
-    fig = go.Figure()
-    for cat in _tech_categorias_ordenadas(por_prov["categoria"].unique()):
-        d = por_prov[por_prov["categoria"] == cat]
-        fig.add_trace(
-            go.Bar(
-                x=d["gasto"], y=d["proveedor"], name=cat, orientation="h",
-                marker_color=color_categoria_tech(cat, dark),
-                marker_line=dict(width=2, color=t["surface"]),
-                hovertemplate="<b>%{y}</b> · " + cat + "<br>$%{x:,.2f}<extra></extra>",
-            )
-        )
-    for prov, total in totales.items():
-        fig.add_annotation(
-            x=total, y=prov, text=f"${total:,.0f}", xanchor="left", showarrow=False, xshift=6,
-            font=dict(family="Inconsolata, monospace", size=12, color=t["text"]),
-        )
+    traces = [
+        {
+            "type": "bar", "orientation": "h", "name": cat,
+            "x": d["gasto"].tolist(), "y": d["proveedor"].tolist(),
+            "marker": {"color": color_categoria_tech(cat, dark), "line": {"width": 2, "color": t["surface"]}},
+            "hovertemplate": f"<b>%{{y}}</b> · {cat}<br>$%{{x:,.2f}}<extra></extra>",
+        }
+        for cat in _tech_categorias_ordenadas(por_prov["categoria"].unique())
+        for d in (por_prov[por_prov["categoria"] == cat],)
+    ]
     layout = get_chart_layout(dark)
-    layout["yaxis"] = dict(**layout["yaxis"], categoryorder="array", categoryarray=orden)
-    layout["xaxis"] = dict(**layout["xaxis"], tickprefix="$")
-    layout["legend"] = dict(
-        orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0,
-        bgcolor="rgba(0,0,0,0)", font=dict(size=11, color=t["muted"]), title_text="",
-        traceorder="normal",  # same order as the fixed category palette
-    )
-    layout["margin"] = dict(l=12, r=64, t=40, b=16)
-    fig.update_layout(**layout, barmode="stack", bargap=0.3, barcornerradius=4)
-    return _to_nicegui_figure(fig)
-
+    layout["yaxis"] = {**layout["yaxis"], "categoryorder": "array", "categoryarray": orden}
+    layout["xaxis"] = {**layout["xaxis"], "tickprefix": "$"}
+    layout["legend"] = _horizontal_legend(t, traceorder="normal")
+    layout["margin"] = {"l": 12, "r": 64, "t": 40, "b": 16}
+    layout["barmode"] = "stack"
+    layout["bargap"] = 0.3
+    layout["barcornerradius"] = 4
+    layout["annotations"] = _total_annotations(totales.items(), t)
+    return _figure(traces, layout)
