@@ -1,6 +1,7 @@
 import hashlib
 import html
 from datetime import date
+from functools import lru_cache
 from typing import Callable
 
 from nicegui import ui
@@ -44,6 +45,7 @@ def apply_theme(dark: bool = False):
     return ui.dark_mode(value=dark)
 
 
+@lru_cache(maxsize=256)
 def category_badge_style(name: str, dark: bool = False) -> str:
     """Return deterministic inline CSS for a Lunch Money-style colored category pill."""
     key = (name or "Sin categoría").encode("utf-8")

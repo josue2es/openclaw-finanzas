@@ -111,8 +111,8 @@ def render_transacciones(
         """1-click category reassignment for one or many transactions (Lunch Money-style triage)."""
         cat_dialog.clear()
         grupos: dict[str, list[str]] = {}
-        for _, c in categorias_activas.iterrows():
-            grupos.setdefault(str(c.get("grupo") or "").strip(), []).append(str(c["nombre"]))
+        for g, nombre in zip(categorias_activas["grupo"].tolist(), categorias_activas["nombre"].tolist()):
+            grupos.setdefault(str(g or "").strip(), []).append(str(nombre))
         # General categories first, then each named group (Tecnología & IA last for focus).
         orden = sorted(grupos, key=lambda g: (g != "", g == TECH_GRUPO, g))
 
@@ -202,29 +202,43 @@ def render_transacciones(
         return sub.sort_values(["fecha", "id"], ascending=[False, False])
 
     def build_rows(sub: pd.DataFrame) -> list[dict]:
+        if sub.empty:
+            return []
+        ids = sub["id"].tolist()
+        fechas = sub["fecha"].dt.strftime("%Y-%m-%d").fillna("").tolist()
+        montos = sub["monto"].tolist()
+        descs = sub["descripcion"].tolist()
+        cats = sub["categoria"].tolist()
+        clases = sub["clasificacion"].tolist()
+        metodos = sub["metodo_pago"].tolist()
+        quienes = sub["quien"].tolist()
+        revisados = (
+            sub["revisado"].fillna(0).astype(int).tolist()
+            if "revisado" in sub.columns
+            else [0] * len(sub)
+        )
         rows = []
-        for _, r in sub.iterrows():
-            monto_val = float(r["monto"])
-            has_cat = pd.notna(r["categoria"]) and str(r["categoria"]).strip() != ""
-            cat_str = str(r["categoria"]) if has_cat else "Sin categoría"
-            fecha_str = r["fecha"].strftime("%Y-%m-%d") if pd.notna(r["fecha"]) else ""
-            rev_val = int(r["revisado"]) if "revisado" in r and pd.notna(r["revisado"]) else 0
-            needs_review = (rev_val == 0) or (not has_cat)
+        for tx_id, fecha_str, monto_raw, desc, cat, clas, metodo, quien, rev_val in zip(
+            ids, fechas, montos, descs, cats, clases, metodos, quienes, revisados
+        ):
+            monto_val = float(monto_raw)
+            has_cat = pd.notna(cat) and str(cat).strip() != ""
+            cat_str = str(cat) if has_cat else "Sin categoría"
             rows.append(
                 {
-                    "id": int(r["id"]),
+                    "id": int(tx_id),
                     "fecha": fecha_str,
-                    "descripcion": str(r["descripcion"]) if pd.notna(r["descripcion"]) else "",
+                    "descripcion": str(desc) if pd.notna(desc) else "",
                     "categoria": cat_str,
                     "cat_style": category_badge_style(cat_str, dark=dark),
                     "monto": monto_val,
                     "monto_fmt": format_currency(monto_val, signed=True),
                     "is_positive": monto_val >= 0,
-                    "clasificacion": str(r["clasificacion"]) if pd.notna(r["clasificacion"]) else "",
-                    "metodo_pago": str(r["metodo_pago"]) if pd.notna(r["metodo_pago"]) else "—",
-                    "quien": str(r["quien"]) if pd.notna(r["quien"]) and str(r["quien"]).strip() else "—",
+                    "clasificacion": str(clas) if pd.notna(clas) else "",
+                    "metodo_pago": str(metodo) if pd.notna(metodo) else "—",
+                    "quien": str(quien) if pd.notna(quien) and str(quien).strip() else "—",
                     "revisado": rev_val,
-                    "needs_review": needs_review,
+                    "needs_review": (rev_val == 0) or (not has_cat),
                 }
             )
         return rows

@@ -71,9 +71,9 @@ def render_calendario(
         inc_by_day: dict[str, float] = {}
         exp_by_day: dict[str, float] = {}
         if not month_tx.empty:
-            for _, r in month_tx.iterrows():
+            for r in month_tx.to_dict("records"):
                 dstr = str(r["dia_str"])
-                tx_by_day.setdefault(dstr, []).append(r.to_dict())
+                tx_by_day.setdefault(dstr, []).append(r)
                 val = float(r["monto"])
                 if val >= 0:
                     inc_by_day[dstr] = inc_by_day.get(dstr, 0.0) + val
@@ -82,9 +82,8 @@ def render_calendario(
 
         cuotas_by_day: dict[str, list[dict]] = {}
         if not month_cuotas.empty:
-            for _, r in month_cuotas.iterrows():
-                dstr = str(r["dia_str"])
-                cuotas_by_day.setdefault(dstr, []).append(r.to_dict())
+            for r in month_cuotas.to_dict("records"):
+                cuotas_by_day.setdefault(str(r["dia_str"]), []).append(r)
 
         month_inc = sum(inc_by_day.values())
         month_exp = sum(exp_by_day.values())

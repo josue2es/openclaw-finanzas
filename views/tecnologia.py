@@ -174,7 +174,7 @@ def _render_movimientos(tech: pd.DataFrame):
             )
             return
         with ui.column().classes("w-full gap-0 overflow-y-auto").style("max-height: 340px;"):
-            for _, r in tech.sort_values(["fecha", "id"], ascending=[False, False]).iterrows():
+            for r in tech.sort_values(["fecha", "id"], ascending=[False, False]).to_dict("records"):
                 fecha = r["fecha"].strftime("%Y-%m-%d") if pd.notna(r["fecha"]) else ""
                 with ui.row().classes("w-full items-center justify-between gap-3 py-2 no-wrap").style(
                     "border-bottom: 1px solid var(--lm-border);"
@@ -217,15 +217,16 @@ def _render_tabla_mensual(tech_hist: pd.DataFrame, meses: list[str], dark: bool)
         pivot = pivot.sort_values("total", ascending=False)
 
         rows = []
-        for prov, r in pivot.iterrows():
+        for prov, r in zip(pivot.index.tolist(), pivot.to_dict("records")):
             cat = cat_principal.get(prov, "")
+            total_val = float(r["total"])
             row = {
                 "proveedor": prov,
                 "categoria": cat,
                 "color": color_categoria_tech(cat, dark),
-                "total": round(float(r["total"]), 2),
-                "total_fmt": format_currency(float(r["total"])),
-                "promedio_fmt": format_currency(float(r["total"]) / len(meses)),
+                "total": round(total_val, 2),
+                "total_fmt": format_currency(total_val),
+                "promedio_fmt": format_currency(total_val / len(meses)),
             }
             for m in meses:
                 v = float(r[m])
@@ -294,7 +295,7 @@ def _render_sugerencias(df_todas: pd.DataFrame, categorias_activas: pd.DataFrame
             "proveedor": str(r["proveedor"]),
             "monto_fmt": format_currency(float(r["monto"]), signed=True),
         }
-        for _, r in sug.iterrows()
+        for r in sug.to_dict("records")
     ]
 
     with ui.element("div").classes("lm-card w-full mt-5 overflow-hidden"):

@@ -233,18 +233,17 @@ def render_ahorros(
             )
 
     # ── Account Cards Strip ──────────────────────────────────────────────────
-    sorted_ahorros = ahorros.sort_values("saldo", ascending=False)
+    sorted_records = ahorros.sort_values("saldo", ascending=False).to_dict("records")
     with ui.element("div").classes("grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 w-full mt-5"):
-        for _, row in sorted_ahorros.iterrows():
-            rdict = row.to_dict()
-            saldo = float(row["saldo"])
+        for rdict in sorted_records:
+            saldo = float(rdict["saldo"])
             pct = (saldo / total * 100) if total > 0 else 0.0
-            tipo_safe = esc(row.get("tipo_cuenta") or "Cuenta")
+            tipo_safe = esc(rdict.get("tipo_cuenta") or "Cuenta")
             with ui.element("div").classes("lm-card lm-card-interactive p-4 flex flex-col gap-2.5"):
                 with ui.row().classes("w-full items-start justify-between gap-2 no-wrap"):
                     with ui.column().classes("gap-0.5 min-w-0"):
-                        ui.label(str(row["nombre"])).classes("text-sm font-bold truncate")
-                        ui.label(str(row.get("banco") or "—")).classes("text-xs").style(
+                        ui.label(str(rdict["nombre"])).classes("text-sm font-bold truncate")
+                        ui.label(str(rdict.get("banco") or "—")).classes("text-xs").style(
                             "color: var(--lm-muted);"
                         )
                     ui.html(f'<span class="lm-pill lm-pill-teal">{tipo_safe}</span>', sanitize=False)
@@ -254,7 +253,7 @@ def render_ahorros(
                 with ui.row().classes("w-full items-center justify-between text-xs pt-1").style(
                     "border-top: 1px solid var(--lm-border);"
                 ):
-                    ui.label(f"{pct:.1f}% · {str(row.get('fecha_actualizacion') or '—')[:10]}").classes(
+                    ui.label(f"{pct:.1f}% · {str(rdict.get('fecha_actualizacion') or '—')[:10]}").classes(
                         "lm-mono text-[11px]"
                     ).style("color: var(--lm-muted);")
 
@@ -306,19 +305,18 @@ def render_ahorros(
         },
         {"name": "acciones", "label": "", "field": "id", "align": "right", "sortable": False},
     ]
-    rows = []
-    for idx, row in sorted_ahorros.iterrows():
-        rows.append(
-            {
-                "id": int(row["id"]) if "id" in row and pd.notna(row["id"]) else idx,
-                "nombre": str(row.get("nombre") or ""),
-                "banco": str(row.get("banco") or "—"),
-                "tipo_cuenta": str(row.get("tipo_cuenta") or "—"),
-                "saldo": float(row["saldo"]),
-                "saldo_fmt": format_currency(float(row["saldo"])),
-                "fecha_actualizacion": str(row.get("fecha_actualizacion") or "—")[:10],
-            }
-        )
+    rows = [
+        {
+            "id": int(row["id"]) if "id" in row and pd.notna(row["id"]) else idx,
+            "nombre": str(row.get("nombre") or ""),
+            "banco": str(row.get("banco") or "—"),
+            "tipo_cuenta": str(row.get("tipo_cuenta") or "—"),
+            "saldo": float(row["saldo"]),
+            "saldo_fmt": format_currency(float(row["saldo"])),
+            "fecha_actualizacion": str(row.get("fecha_actualizacion") or "—")[:10],
+        }
+        for idx, row in enumerate(sorted_records)
+    ]
 
     with ui.element("div").classes("lm-card w-full mt-5 overflow-hidden"):
         with ui.row().classes("w-full items-center justify-between px-5 py-4").style(

@@ -157,9 +157,8 @@ def render_catalogos(on_data_changed: Callable[[], None], dark: bool = False):
                 )
 
             with ui.column().classes("w-full gap-0"):
-                cat_rows = list(categorias.iterrows())
-                for idx_c, (_, row) in enumerate(cat_rows):
-                    rdict = row.to_dict()
+                cat_rows = categorias.to_dict("records")
+                for idx_c, row in enumerate(cat_rows):
                     cid = int(row["id"])
                     cname = str(row["nombre"])
                     activo = bool(int(row["activo"]))
@@ -187,7 +186,7 @@ def render_catalogos(on_data_changed: Callable[[], None], dark: bool = False):
                         with ui.row().classes("items-center gap-1"):
                             ui.button(
                                 icon="edit",
-                                on_click=lambda d=rdict: open_cat_dialog(d),
+                                on_click=lambda d=row: open_cat_dialog(d),
                             ).props('flat round dense size=sm color=primary aria-label="Editar categoría"').tooltip(
                                 "Editar nombre y grupo"
                             )
@@ -227,9 +226,9 @@ def render_catalogos(on_data_changed: Callable[[], None], dark: bool = False):
                 )
 
             with ui.column().classes("w-full gap-0"):
-                ab_rows = list(tipos_abono.iterrows())
-                for idx_a, (_, row) in enumerate(ab_rows):
-                    rdict = row.to_dict()
+                ab_rows = tipos_abono.to_dict("records")
+                for idx_a, row in enumerate(ab_rows):
+                    rdict = row
                     aid = int(row["id"])
                     aname = str(row["nombre"])
                     atipo = str(row.get("tipo") or "")

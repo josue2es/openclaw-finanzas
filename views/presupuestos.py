@@ -81,7 +81,7 @@ def render_presupuestos(
 
             with ui.scroll_area().classes("w-full h-[380px] pr-2"):
                 with ui.column().classes("w-full gap-2.5"):
-                    for _, row in presupuestos.iterrows():
+                    for row in presupuestos.to_dict("records"):
                         cid = int(row["categoria_id"])
                         cname = str(row["categoria"])
                         curr = float(row["monto_mensual"])
@@ -156,7 +156,7 @@ def render_presupuestos(
                 with ui.column().classes("w-full gap-0"):
                     active_unbudgeted = [
                         (int(r["categoria_id"]), str(r["categoria"]), spent_by_cat.get(str(r["categoria"]), 0.0))
-                        for _, r in unbudgeted.iterrows()
+                        for r in unbudgeted.to_dict("records")
                         if spent_by_cat.get(str(r["categoria"]), 0.0) > 0
                     ]
                     active_unbudgeted.sort(key=lambda x: x[2], reverse=True)
@@ -191,9 +191,7 @@ def render_presupuestos(
     budgeted["target_period"] = budgeted["monto_mensual"] * months_scale
     budgeted["gastado"] = budgeted["categoria"].map(lambda c: spent_by_cat.get(str(c), 0.0))
     budgeted["restante"] = budgeted["target_period"] - budgeted["gastado"]
-    budgeted["pct"] = budgeted.apply(
-        lambda r: (r["gastado"] / r["target_period"]) if r["target_period"] > 0 else 0.0, axis=1
-    )
+    budgeted["pct"] = budgeted["gastado"].div(budgeted["target_period"]).where(budgeted["target_period"] > 0, 0.0)
     budgeted = budgeted.sort_values("pct", ascending=False)
 
     total_target = float(budgeted["target_period"].sum())
@@ -245,8 +243,8 @@ def render_presupuestos(
             )
 
         with ui.column().classes("w-full gap-0"):
-            rows_list = list(budgeted.iterrows())
-            for idx_b, (_, row) in enumerate(rows_list):
+            rows_list = budgeted.to_dict("records")
+            for idx_b, row in enumerate(rows_list):
                 cid = int(row["categoria_id"])
                 cname = str(row["categoria"])
                 monthly_cap = float(row["monto_mensual"])
@@ -302,7 +300,7 @@ def render_presupuestos(
     # ── Unbudgeted categories with spending in this period ───────────────────
     unbudgeted_spent = [
         (int(r["categoria_id"]), str(r["categoria"]), spent_by_cat.get(str(r["categoria"]), 0.0))
-        for _, r in unbudgeted.iterrows()
+        for r in unbudgeted.to_dict("records")
         if spent_by_cat.get(str(r["categoria"]), 0.0) > 0
     ]
     unbudgeted_spent.sort(key=lambda x: x[2], reverse=True)

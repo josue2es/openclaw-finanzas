@@ -67,10 +67,10 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
     proxima = str(cuotas["fecha_programada"].min())[:10] if not cuotas.empty else "—"
 
     first_cuota_by_plan: dict[int, dict] = {}
-    for _, crow in cuotas.iterrows():
+    for crow in cuotas.to_dict("records"):
         pid = int(crow["plan_id"])
         if pid not in first_cuota_by_plan:
-            first_cuota_by_plan[pid] = crow.to_dict()
+            first_cuota_by_plan[pid] = crow
 
     # ── Modals ───────────────────────────────────────────────────────────────
     pay_dialog = ui.dialog()
@@ -86,9 +86,9 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
 
         cuota_by_id: dict[int, dict] = {}
         options: dict[int, str] = {}
-        for _, r in cuotas.iterrows():
+        for r in cuotas.to_dict("records"):
             cid = int(r["id"])
-            cuota_by_id[cid] = r.to_dict()
+            cuota_by_id[cid] = r
             options[cid] = (
                 f"{r['plan_nombre']} · {_pago_label(r)} · "
                 f"{str(r['fecha_programada'])[:10]} · {format_currency(float(r['monto_cuota']))}"
@@ -593,9 +593,8 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
                     )
 
                 with ui.column().classes("w-full gap-0"):
-                    rec_rows = list(recurrentes.iterrows())
-                    for idx_r, (_, plan) in enumerate(rec_rows):
-                        pdict = plan.to_dict()
+                    rec_rows = recurrentes.to_dict("records")
+                    for idx_r, plan in enumerate(rec_rows):
                         pid = int(plan["id"])
                         prox = str(plan["proxima_cuota"])[:10] if pd.notna(plan["proxima_cuota"]) and plan["proxima_cuota"] else "—"
                         is_due = prox != "—" and prox <= hoy_str
@@ -669,7 +668,7 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
                                         )
                                     ui.button(
                                         icon="edit",
-                                        on_click=lambda d=pdict: open_edit_plan_dialog(d),
+                                        on_click=lambda d=plan: open_edit_plan_dialog(d),
                                     ).props('flat round dense color=primary aria-label="Editar plan"').tooltip(
                                         "Editar plan"
                                     )
@@ -689,8 +688,7 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
                     ui.html(f'<span class="lm-pill lm-pill-teal">{len(fijos)}</span>', sanitize=False)
 
             with ui.element("div").classes("grid grid-cols-1 lg:grid-cols-2 gap-4 w-full"):
-                for _, plan in fijos.iterrows():
-                    pdict = plan.to_dict()
+                for plan in fijos.to_dict("records"):
                     pid = int(plan["id"])
                     pagadas = int(plan["cuotas_pagadas"])
                     total_c = int(plan["num_cuotas"])
@@ -743,7 +741,7 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
                                     )
                                 ui.button(
                                     icon="edit",
-                                    on_click=lambda d=pdict: open_edit_plan_dialog(d),
+                                    on_click=lambda d=plan: open_edit_plan_dialog(d),
                                 ).props('flat round dense color=primary aria-label="Editar plan"').tooltip(
                                     "Editar plan"
                                 )
@@ -762,7 +760,7 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
                 icon="history",
             ).classes("w-full").props("header-class='text-sm font-bold px-5 py-3'"):
                 with ui.column().classes("w-full gap-0 px-5 pb-4"):
-                    for idx_h, (_, plan) in enumerate(historial.iterrows()):
+                    for idx_h, plan in enumerate(historial.to_dict("records")):
                         pid = int(plan["id"])
                         completed = _is_plan_completed(plan)
                         is_cancelled = int(plan["activo"]) == 0
