@@ -114,7 +114,68 @@ sudo systemctl enable --now finanzas
 sudo systemctl status finanzas
 ```
 
-> **Updating dependencies later:** after `git pull`, simply run `uv sync && sudo systemctl restart finanzas`.
+> **Updating later:** see [Updating](#updating) below.
+
+---
+
+## Updating
+
+### 1. Back up the database
+
+Schema migrations run automatically on startup, so take a copy first. This uses SQLite's online backup API, which is safe while the dashboard or a cron job is writing (a plain `cp` can miss data still in the `-wal` file):
+
+```bash
+cd /home/hermes/finanzas
+.venv/bin/python -c "import sqlite3,datetime; src=sqlite3.connect('finanzas.db'); dst=sqlite3.connect(f'finanzas.backup-{datetime.date.today()}.db'); src.backup(dst); dst.close()"
+```
+
+### 2. Pull, sync dependencies, restart
+
+```bash
+cd /home/hermes/finanzas
+git pull
+uv sync
+sudo systemctl restart finanzas
+```
+
+`uv sync` is a no-op when [uv.lock](uv.lock) didn't change, so it's safe to always run it.
+
+### 3. Check that it came back up
+
+```bash
+sudo systemctl status finanzas
+sudo journalctl -u finanzas -n 50 --no-pager
+```
+
+### What happens on startup
+
+- **Migrations are automatic and idempotent.** `init_planes_tables()` in [data.py](data.py) creates missing tables/columns and runs one-time data migrations. It runs on every dashboard start and every `cli.py` call; already-applied steps are skipped.
+- **Scripts need no restart.** `sync_correos.py`, `match_recurrentes.py` and `cli.py` load the new code on their next run.
+- **Open browser tabs** reconnect automatically after the restart; reload if the UI looks stale.
+
+### Rolling back
+
+```bash
+cd /home/hermes/finanzas
+git log --oneline -5                 # find the previous commit
+git checkout <previous-commit>
+uv sync
+sudo systemctl stop finanzas
+cp finanzas.backup-YYYY-MM-DD.db finanzas.db && rm -f finanzas.db-wal finanzas.db-shm
+sudo systemctl start finanzas
+```
+
+Restoring the backup is only needed if a migration changed data you want back. New columns and categories are harmless to older code. To return to the latest version afterwards, run `git checkout main && git pull`.
+
+### Release notes (manual steps after updating)
+
+Most updates need nothing beyond the steps above. The ones that do are listed here, newest first:
+
+| Date | Change | After updating |
+|---|---|---|
+| 2026-12 | **Tecnología & IA** tab, bulk recategorize, persistent transaction filters ([#9](https://github.com/josue2es/openclaw-finanzas/pull/9)) | The first start adds `categorias.grupo` and creates six tech categories. Existing AI/hosting/voice/TTS payments are **not** moved automatically: open **Tecnología & IA → Sugerencias de reclasificación** and click **Aplicar todas** (or apply selected rows). |
+
+When a future change needs a manual step, add a row at the top of this table in the same PR.
 
 ---
 
