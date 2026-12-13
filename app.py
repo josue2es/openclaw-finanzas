@@ -39,12 +39,14 @@ from views import (
     render_presupuestos,
     render_recurrentes,
     render_resumen,
+    render_tecnologia,
     render_transacciones,
 )
 
 NAV_ITEMS = [
     ("resumen", "Resumen", "dashboard", "Panorama mensual y gráficas clave"),
     ("transacciones", "Transacciones", "receipt_long", "Historial, revisión, búsqueda y edición"),
+    ("tecnologia", "Tecnología & IA", "memory", "Suscripciones de IA, APIs, hosting, voz y TTS"),
     ("presupuestos", "Presupuestos", "pie_chart", "Topes mensuales por categoría"),
     ("calendario", "Calendario", "calendar_month", "Flujo diario y pagos programados"),
     ("recurrentes", "Recurrentes", "autorenew", "Suscripciones y planes a plazo fijo"),
@@ -52,7 +54,7 @@ NAV_ITEMS = [
     ("catalogos", "Catálogos", "category", "Categorías y métodos de pago"),
 ]
 NAV_META = {key: (label, icon, desc) for key, label, icon, desc in NAV_ITEMS}
-FILTERED_TABS = {"resumen", "transacciones", "presupuestos"}
+FILTERED_TABS = {"resumen", "transacciones", "tecnologia", "presupuestos"}
 
 
 def _get_storage_secret() -> str:
@@ -114,6 +116,9 @@ def dashboard_page():
         "por_revisar": 0,
         "last_mtime": 0.0,
         "updating": False,
+        # Transacciones' search/filters/pagination live here (not inside the view) so they
+        # survive the re-render that follows every data change (recategorize, edit, delete…).
+        "tx_filtros": {},
     }
 
     def reload_data(reset_default_period: bool = False):
@@ -403,6 +408,16 @@ def dashboard_page():
         elif tab == "transacciones":
             render_transacciones(
                 df_filtered,
+                on_data_changed=handle_data_changed,
+                dark=state["dark"],
+                filtros=state["tx_filtros"],
+            )
+        elif tab == "tecnologia":
+            render_tecnologia(
+                df_filtered,
+                state["df_todas"],
+                periodos=state["periodos"],
+                quien=state["quien"],
                 on_data_changed=handle_data_changed,
                 dark=state["dark"],
             )

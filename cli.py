@@ -21,7 +21,7 @@ from config import (
 )
 from data import (
     actualizar_ahorro,
-    actualizar_categoria_transaccion,
+    actualizar_categoria_transacciones,
     actualizar_plan_campos,
     actualizar_transaccion,
     agregar_transaccion,
@@ -36,6 +36,7 @@ from data import (
     contar_por_revisar,
     db_mtime,
     eliminar_transacciones,
+    gastos_tech,
     guardar_presupuesto,
     init_planes_tables,
     marcar_cuota_pagada,
@@ -287,13 +288,64 @@ def cmd_editar(args):
 
 
 def cmd_recategorizar(args):
+    ids = list(dict.fromkeys(([args.id] if args.id is not None else []) + list(args.ids or [])))
+    if not ids:
+        _err("Indica --id o --ids.")
     df_todas, _ = cargar_datos()
-    if df_todas[df_todas["id"] == args.id].empty:
-        _err(f"Transacción #{args.id} no encontrada.")
+    faltantes = sorted(set(ids) - set(df_todas["id"].astype(int).tolist()))
+    if faltantes:
+        _err(f"Transacción(es) no encontrada(s): {faltantes}")
     cats, _ = cargar_catalogos(solo_activos=True)
     cat_id, cat_name = _resolve_catalog_item(cats, args.categoria, "Categoría")
-    actualizar_categoria_transaccion(args.id, cat_id, marcar_revisado=True)
-    _out({"ok": True, "id": args.id, "categoria": cat_name, "revisado": True})
+    actualizar_categoria_transacciones(ids, cat_id, marcar_revisado=True)
+    payload = {"ok": True, "categoria": cat_name, "revisado": True}
+    payload.update({"id": ids[0]} if len(ids) == 1 else {"ids": ids, "total": len(ids)})
+    _out(payload)
+
+
+def cmd_tecnologia(args):
+    """Gasto en Tecnología & IA de un mes: total, por categoría, por proveedor y tendencia."""
+    df_todas, _ = cargar_datos()
+    mes = args.mes or date.today().strftime("%Y-%m")
+    df_persona = aplicar_filtros(df_todas, [], args.quien, "Todos")
+    tech_all = gastos_tech(df_persona)
+    tech = tech_all[tech_all["mes_año"] == mes] if not tech_all.empty else tech_all
+
+    meses = [str(p) for p in pd.period_range(end=pd.Period(mes, freq="M"), periods=args.meses, freq="M")]
+    tendencia = (
+        tech_all[tech_all["mes_año"].isin(meses)].groupby("mes_año")["gasto"].sum()
+        if not tech_all.empty
+        else pd.Series(dtype=float)
+    )
+
+    def _agrupar(col):
+        if tech.empty:
+            return []
+        g = tech.groupby(col)["gasto"].sum().sort_values(ascending=False)
+        return [{col: str(k), "monto": round(float(v), 2)} for k, v in g.items()]
+
+    _out({
+        "ok": True,
+        "periodo": mes,
+        "filtros": {"quien": args.quien},
+        "total": round(float(tech["gasto"].sum()), 2) if not tech.empty else 0.0,
+        "por_categoria": _agrupar("categoria"),
+        "por_proveedor": _agrupar("proveedor"),
+        "tendencia_mensual": [
+            {"mes": m, "monto": round(float(tendencia.get(m, 0.0)), 2)} for m in meses
+        ],
+        "transacciones": [
+            {
+                "id": int(r["id"]),
+                "fecha": r["fecha"].strftime("%Y-%m-%d") if pd.notna(r["fecha"]) else None,
+                "descripcion": r["descripcion"],
+                "proveedor": r["proveedor"],
+                "categoria": r["categoria"],
+                "monto": round(float(r["gasto"]), 2),
+            }
+            for _, r in tech.sort_values("fecha").iterrows()
+        ],
+    })
 
 
 def cmd_aprobar(args):
@@ -609,10 +661,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--quien", help="Nueva persona")
     sp.set_defaults(func=cmd_editar)
 
-    sp = sub.add_parser("recategorizar", help="Cambiar categoría de una transacción y marcarla revisada")
-    sp.add_argument("--id", type=int, required=True)
+    sp = sub.add_parser("recategorizar", help="Cambiar categoría de una o varias transacciones y marcarlas revisadas")
+    sp.add_argument("--id", type=int, help="ID de una transacción")
+    sp.add_argument("--ids", type=int, nargs="+", help="Varios IDs a la vez")
     sp.add_argument("--categoria", required=True)
     sp.set_defaults(func=cmd_recategorizar)
+
+    sp = sub.add_parser("tecnologia", help="Gasto en Tecnología & IA (IA, APIs, hosting, voz, TTS) por mes y proveedor")
+    sp.add_argument("--mes", help="Periodo YYYY-MM (default: mes actual)")
+    sp.add_argument("--quien", default="Todos", help="Filtrar por persona")
+    sp.add_argument("--meses", type=int, default=6, help="Meses de tendencia (default: 6)")
+    sp.set_defaults(func=cmd_tecnologia)
 
     sp = sub.add_parser("aprobar", help="Marcar transacciones como revisadas")
     sp.add_argument("--ids", type=int, nargs="+", help="IDs a aprobar")

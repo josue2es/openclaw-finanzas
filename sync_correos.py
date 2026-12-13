@@ -27,6 +27,8 @@ import sys
 from datetime import datetime, date, timedelta
 from html.parser import HTMLParser
 
+from tecnologia import TECH_CATEGORIAS, detectar_proveedor
+
 # ─── Config ───────────────────────────────────────────────────────────────────
 
 DB_PATH = "/home/hermes/finanzas/finanzas.db"
@@ -665,9 +667,32 @@ SKIP_DTE_EMISORS = [
 ]
 
 
+# nombre de categoría tech → categoria_id. Se llena con load_tech_categories(conn) al
+# abrir la DB; si queda vacío (DB sin migrar) categorize() usa las reglas de siempre.
+TECH_CAT_IDS: dict[str, int] = {}
+
+
+def load_tech_categories(conn) -> None:
+    """Resuelve los IDs de las categorías de Tecnología & IA (creadas por la app al migrar)."""
+    TECH_CAT_IDS.clear()
+    marks = ",".join("?" * len(TECH_CATEGORIAS))
+    try:
+        rows = conn.execute(
+            f"SELECT nombre, id FROM categorias WHERE nombre IN ({marks})", TECH_CATEGORIAS
+        ).fetchall()
+    except sqlite3.Error:
+        return
+    TECH_CAT_IDS.update({nombre: int(cid) for nombre, cid in rows})
+
+
 def categorize(comercio: str, items_desc: str = "") -> int:
     """Mapea comercio/items a categoria_id en la DB."""
     text = (comercio + " " + items_desc).lower()
+    # Proveedores de IA / hosting / voz / TTS primero: sus cargos suelen decir
+    # "subscription" y si no caerían en Pagos/Otros.
+    tech = detectar_proveedor(text)
+    if tech and tech[1] in TECH_CAT_IDS:
+        return TECH_CAT_IDS[tech[1]]
     if any(k in text for k in ["farmavalue", "fcia", "farma", "analiza", "imagen",
                                 "cimro", "ecocardiograma", "radiolog", "medic"]) \
        or re.search(r"\btac\b", text):
@@ -1143,6 +1168,7 @@ def run(days_back: int = DAYS_BACK_DEFAULT, dry_run: bool = False,
 
     # ── 6. Cruzar facturas con notificaciones bancarias ──
     conn = sqlite3.connect(DB_PATH)
+    load_tech_categories(conn)
     used_dtes = set()
 
     try:

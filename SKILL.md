@@ -44,6 +44,8 @@ Every command prints JSON (`{"ok": true, ...}` on success, `{"ok": false, "error
 ```bash
 .venv/bin/python cli.py por-revisar
 .venv/bin/python cli.py recategorizar --id 412 --categoria Restaurantes
+# Several at once
+.venv/bin/python cli.py recategorizar --ids 415 416 417 --categoria "IA - API"
 .venv/bin/python cli.py aprobar --ids 413 414
 ```
 
@@ -70,7 +72,15 @@ Every command prints JSON (`{"ok": true, ...}` on success, `{"ok": false, "error
 .venv/bin/python cli.py actualizar-ahorro --cuenta "Fondo de Emergencia" --saldo 13200
 ```
 
-### 7. Inspect catalogs
+### 7. Tecnología & IA spend (AI subscriptions, APIs, hosting, voice, TTS)
+```bash
+# Total, per category, per provider, 6-month trend and the month's transactions
+.venv/bin/python cli.py tecnologia --mes 2026-11
+.venv/bin/python cli.py tecnologia --mes 2026-11 --meses 12
+```
+Tech categories: `IA - Suscripciones` (monthly plans: ChatGPT Plus, Claude Pro…), `IA - API` (pay-per-use: OpenAI/Anthropic API, OpenRouter…), `Hosting & Infraestructura`, `Voz & Telefonía` (Twilio, Vapi, Deepgram…), `TTS & Audio IA` (ElevenLabs, Cartesia…), `Software & Herramientas`. Use them when logging these payments.
+
+### 8. Inspect catalogs
 ```bash
 .venv/bin/python cli.py catalogos
 ```
