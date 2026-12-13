@@ -14,6 +14,7 @@ Idea general:
 """
 
 import re
+from functools import lru_cache
 
 TECH_GRUPO = "Tecnología & IA"
 
@@ -174,11 +175,15 @@ _REGLAS: list[tuple[str, str, str]] = [
 ]
 
 _REGLAS_COMPILADAS = [(re.compile(p, re.IGNORECASE), prov, cat) for p, prov, cat in _REGLAS]
+# Combined pre-filter rejects non-tech descriptions in one C scan while preserving
+# first-rule-wins priority via the ordered loop below (avoiding leftmost-match drift).
+_ANY_RULE_RE = re.compile("|".join(f"(?:{p})" for p, _, _ in _REGLAS), re.IGNORECASE)
 
 
+@lru_cache(maxsize=2048)
 def detectar_proveedor(texto: str | None) -> tuple[str, str] | None:
     """Devuelve (proveedor, categoría sugerida) si el texto menciona un proveedor tech conocido."""
-    if not texto:
+    if not texto or _ANY_RULE_RE.search(texto) is None:
         return None
     for patron, proveedor, categoria in _REGLAS_COMPILADAS:
         if patron.search(texto):
