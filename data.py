@@ -521,6 +521,17 @@ def contar_por_revisar(df: pd.DataFrame) -> int:
     return int((unreviewed | uncat).sum())
 
 
+def _read_first_ok(conn: sqlite3.Connection, queries: tuple[str, ...]) -> pd.DataFrame:
+    """Run fallback SELECT queries in order until one succeeds (handles unmigrated legacy schemas)."""
+    last_exc: Exception | None = None
+    for sql in queries:
+        try:
+            return pd.read_sql(sql, conn)
+        except Exception as exc:
+            last_exc = exc
+    raise last_exc  # type: ignore[misc]
+
+
 def cargar_catalogos(mtime=None, solo_activos: bool = True):
     """Load categories and payment methods lookup tables.
 
@@ -528,43 +539,35 @@ def cargar_catalogos(mtime=None, solo_activos: bool = True):
     """
     if mtime is None:
         mtime = db_mtime()
-    cache_key = "catalogos_activos" if solo_activos else "catalogos_todos"
 
     def _load():
         with _db_read() as conn:
-            where = "WHERE COALESCE(activo, 1) = 1" if solo_activos else ""
-            try:
-                categorias = pd.read_sql(
-                    f"SELECT id, nombre, COALESCE(activo, 1) AS activo, COALESCE(grupo, '') AS grupo "
-                    f"FROM categorias {where} ORDER BY nombre",
-                    conn,
-                )
-            except Exception:
-                try:
-                    categorias = pd.read_sql(
-                        f"SELECT id, nombre, COALESCE(activo, 1) AS activo, '' AS grupo "
-                        f"FROM categorias {where} ORDER BY nombre",
-                        conn,
-                    )
-                except Exception:
-                    categorias = pd.read_sql(
-                        "SELECT id, nombre, 1 AS activo, '' AS grupo FROM categorias ORDER BY nombre",
-                        conn,
-                    )
-            try:
-                tipos_abono = pd.read_sql(
-                    f"SELECT id, nombre, COALESCE(tipo, '') AS tipo, COALESCE(alias, '') AS alias, "
-                    f"COALESCE(activo, 1) AS activo FROM tipos_abono {where} ORDER BY nombre",
-                    conn,
-                )
-            except Exception:
-                tipos_abono = pd.read_sql(
+            categorias = _read_first_ok(
+                conn,
+                (
+                    "SELECT id, nombre, COALESCE(activo, 1) AS activo, COALESCE(grupo, '') AS grupo "
+                    "FROM categorias ORDER BY nombre",
+                    "SELECT id, nombre, COALESCE(activo, 1) AS activo, '' AS grupo "
+                    "FROM categorias ORDER BY nombre",
+                    "SELECT id, nombre, 1 AS activo, '' AS grupo FROM categorias ORDER BY nombre",
+                ),
+            )
+            tipos_abono = _read_first_ok(
+                conn,
+                (
+                    "SELECT id, nombre, COALESCE(tipo, '') AS tipo, COALESCE(alias, '') AS alias, "
+                    "COALESCE(activo, 1) AS activo FROM tipos_abono ORDER BY nombre",
                     "SELECT id, nombre, '' AS tipo, '' AS alias, 1 AS activo FROM tipos_abono ORDER BY nombre",
-                    conn,
-                )
+                ),
+            )
         return categorias, tipos_abono
 
-    cats, abonos = _cached_by_mtime(cache_key, mtime, _load)
+    cats, abonos = _cached_by_mtime("catalogos", mtime, _load)
+    if solo_activos:
+        return (
+            cats[cats["activo"] == 1].reset_index(drop=True),
+            abonos[abonos["activo"] == 1].reset_index(drop=True),
+        )
     return cats.copy(), abonos.copy()
 
 
