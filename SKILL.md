@@ -78,6 +78,24 @@ Every command prints JSON (`{"ok": true, ...}` on success, `{"ok": false, "error
 .venv/bin/python cli.py tecnologia --mes 2026-11
 .venv/bin/python cli.py tecnologia --mes 2026-11 --meses 12
 ```
+
+Reclassify history: payments from known tech providers (OpenAI, Anthropic, ElevenLabs, Twilio, Hetzner…) that still sit in other categories:
+```bash
+# List pending suggestions (default 50; --limite 0 = all). Show them to the user before applying.
+.venv/bin/python cli.py sugerencias-tech
+# Apply only the ones the user confirmed, or all of them
+.venv/bin/python cli.py sugerencias-tech --aplicar --ids 267 270
+.venv/bin/python cli.py sugerencias-tech --aplicar
+```
+
+Move a category into (or out of) the Tecnología & IA group so it shows up in that dashboard tab:
+```bash
+.venv/bin/python cli.py grupo-categoria --categoria "Dominios" --grupo "Tecnología & IA"
+.venv/bin/python cli.py grupo-categoria --categoria "Dominios" --grupo ""
+```
+
+Every transaction returned by `listar`, `por-revisar`, `agregar` and `editar` includes `grupo` (`"Tecnología & IA"` or `null`).
+
 Tech categories: `IA - Suscripciones` (monthly plans: ChatGPT Plus, Claude Pro…), `IA - API` (pay-per-use: OpenAI/Anthropic API, OpenRouter…), `Hosting & Infraestructura`, `Voz & Telefonía` (Twilio, Vapi, Deepgram…), `TTS & Audio IA` (ElevenLabs, Cartesia…), `Software & Herramientas`. Use them when logging these payments.
 
 ### 8. Inspect catalogs

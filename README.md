@@ -173,7 +173,7 @@ Most updates need nothing beyond the steps above. The ones that do are listed he
 
 | Date | Change | After updating |
 |---|---|---|
-| 2026-12 | **Tecnología & IA** tab, bulk recategorize, persistent transaction filters ([#9](https://github.com/josue2es/openclaw-finanzas/pull/9)) | The first start adds `categorias.grupo` and creates six tech categories. Existing AI/hosting/voice/TTS payments are **not** moved automatically: open **Tecnología & IA → Sugerencias de reclasificación** and click **Aplicar todas** (or apply selected rows). |
+| 2026-12 | **Tecnología & IA** tab, bulk recategorize, persistent transaction filters ([#9](https://github.com/josue2es/openclaw-finanzas/pull/9)) | The first start adds `categorias.grupo` and creates six tech categories. Existing AI/hosting/voice/TTS payments are **not** moved automatically: open **Tecnología & IA → Sugerencias de reclasificación** and click **Aplicar todas** (or apply selected rows). From the terminal: `.venv/bin/python cli.py sugerencias-tech` to review, then `sugerencias-tech --aplicar`. |
 
 When a future change needs a manual step, add a row at the top of this table in the same PR.
 
@@ -241,6 +241,7 @@ cd /home/hermes/finanzas
 .venv/bin/python cli.py por-revisar
 .venv/bin/python cli.py pagar-cuota --plan "Netflix"
 .venv/bin/python cli.py tecnologia --mes 2026-11
+.venv/bin/python cli.py sugerencias-tech --aplicar
 ```
 
 See [SKILL.md](SKILL.md) for the complete command reference formatted as an Agent Skill (you can point your agent directly to `/home/hermes/finanzas/SKILL.md` or symlink it into your skills directory).
