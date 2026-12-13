@@ -1,0 +1,156 @@
+{
+  "ok": true,
+  "total": 12,
+  "mostrando": 12,
+  "totales": {
+    "ingresos": 0.0,
+    "gastos": 361.35,
+    "neto": -361.35
+  },
+  "transacciones": [
+    {
+      "id": 2377,
+      "fecha": "2026-12-12",
+      "monto": -21.96,
+      "clasificacion": "Gasto",
+      "descripcion": "Nintendo eShop",
+      "categoria": "Entretenimiento",
+      "grupo": null,
+      "metodo_pago": "Agrícola Black",
+      "quien": "Josue",
+      "revisado": false
+    },
+    {
+      "id": 2375,
+      "fecha": "2026-12-12",
+      "monto": -39.43,
+      "clasificacion": "Gasto",
+      "descripcion": "Gasolinera Uno",
+      "categoria": null,
+      "grupo": null,
+      "metodo_pago": "Efectivo",
+      "quien": "Josue",
+      "revisado": false
+    },
+    {
+      "id": 2380,
+      "fecha": "2026-12-05",
+      "monto": -46.92,
+      "clasificacion": "Gasto",
+      "descripcion": "Farmavalue medicamentos",
+      "categoria": "Medicina/Salud",
+      "grupo": null,
+      "metodo_pago": "Agrícola Black",
+      "quien": "Josue",
+      "revisado": false
+    },
+    {
+      "id": 2379,
+      "fecha": "2026-12-03",
+      "monto": -59.71,
+      "clasificacion": "Gasto",
+      "descripcion": "Regalo cumpleaños",
+      "categoria": "Otros",
+      "grupo": null,
+      "metodo_pago": "BAC Super",
+      "quien": "Daniela",
+      "revisado": false
+    },
+    {
+      "id": 2378,
+      "fecha": "2026-12-03",
+      "monto": -29.33,
+      "clasificacion": "Gasto",
+      "descripcion": "Ferretería Freund",
+      "categoria": "Casa",
+      "grupo": null,
+      "metodo_pago": "Promerica Platinum",
+      "quien": "Josue",
+      "revisado": false
+    },
+    {
+      "id": 2376,
+      "fecha": "2026-12-03",
+      "monto": -16.39,
+      "clasificacion": "Gasto",
+      "descripcion": "Café local",
+      "categoria": "Alimentación",
+      "grupo": null,
+      "metodo_pago": "BAC Super",
+      "quien": "Josue",
+      "revisado": false
+    },
+    {
+      "id": 2381,
+      "fecha": "2026-12-02",
+      "monto": -10.72,
+      "clasificacion": "Gasto",
+      "descripcion": "Panadería San Martín",
+      "categoria": "Alimentación",
+      "grupo": null,
+      "metodo_pago": "BAC Super",
+      "quien": "Josue",
+      "revisado": false
+    },
+    {
+      "id": 2374,
+      "fecha": "2026-12-02",
+      "monto": -20.38,
+      "clasificacion": "Gasto",
+      "descripcion": "Panadería San Martín",
+      "categoria": null,
+      "grupo": null,
+      "metodo_pago": "Efectivo",
+      "quien": "Daniela",
+      "revisado": false
+    },
+    {
+      "id": 2284,
+      "fecha": "2026-11-30",
+      "monto": -50.51,
+      "clasificacion": "Gasto",
+      "descripcion": "Regalo cumpleaños",
+      "categoria": "Otros",
+      "grupo": null,
+      "metodo_pago": "BAC Black",
+      "quien": "Daniela",
+      "revisado": false
+    },
+    {
+      "id": 2281,
+      "fecha": "2026-11-19",
+      "monto": -28.25,
+      "clasificacion": "Gasto",
+      "descripcion": "Veterinaria Mascota Feliz",
+      "categoria": "Mascotas",
+      "grupo": null,
+      "metodo_pago": "Cusca Platinum",
+      "quien": "Daniela",
+      "revisado": false
+    },
+    {
+      "id": 2282,
+      "fecha": "2026-11-13",
+      "monto": -24.53,
+      "clasificacion": "Gasto",
+      "descripcion": "Alimento perro",
+      "categoria": "Mascotas",
+      "grupo": null,
+      "metodo_pago": "Cusca Platinum",
+      "quien": "Josue",
+      "revisado": false
+    },
+    {
+      "id": 2283,
+      "fecha": "2026-11-02",
+      "monto": -13.22,
+      "clasificacion": "Gasto",
+      "descripcion": "Starbucks café",
+      "categoria": "Restaurantes",
+      "grupo": null,
+      "metodo_pago": "Efectivo",
+      "quien": "Josue",
+      "revisado": false
+    }
+  ]
+}
