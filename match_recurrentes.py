@@ -228,7 +228,6 @@ def run_matching(days=2, dry_run=False, out=None):
             by_tx.setdefault(p[0], []).append(p)
             by_cu.setdefault(p[1], []).append(p)
 
-        tx_map = {t["id"]: t for t in txs}
         cu_map = {c["id"]: c for c in cuotas}
         matched_tx, matched_cu = set(), set()
         n_match = 0

@@ -32,9 +32,7 @@ METODOS_EFECTIVO = {"Efectivo", "Histórico/Efectivo"}
 
 # ── Lunch Money-inspired brand & theme tokens ─────────────────────────────────
 BRAND_TEAL = "#44958C"
-BRAND_TEAL_DARK = "#367A72"
 BRAND_GOLD = "#FBB700"
-BRAND_GOLD_SOFT = "#FEF3C7"
 
 CHART_PALETTE = [
     "#44958C",  # Brand teal

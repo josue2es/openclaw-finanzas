@@ -22,6 +22,7 @@ from data import (
     db_mtime,
     lookup_id,
     marcar_cuota_pagada,
+    plan_completado,
     reactivar_plan,
     toggle_plan_auto_pago,
 )
@@ -33,14 +34,6 @@ def _pago_label(r) -> str:
     if str(r.get("tipo", "")) == TIPO_RECURRENTE:
         return "∞"
     return f"Pago {int(r['num_cuota'])}/{int(r['num_cuotas'])}"
-
-
-def _is_plan_completed(plan) -> bool:
-    if str(plan.get("tipo", "")) == TIPO_RECURRENTE:
-        return False
-    total_c = int(plan.get("num_cuotas") or 0)
-    pagadas = int(plan.get("cuotas_pagadas") or 0)
-    return total_c > 0 and pagadas >= total_c
 
 
 def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
@@ -57,7 +50,7 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
     hoy_str = str(hoy)
 
     # Split plans into truly active (open) vs history (completed or cancelled)
-    active_mask = (planes["activo"] == 1) & (~planes.apply(_is_plan_completed, axis=1)) if not planes.empty else pd.Series(dtype=bool)
+    active_mask = (planes["activo"] == 1) & (~planes.apply(plan_completado, axis=1)) if not planes.empty else pd.Series(dtype=bool)
     activos = planes[active_mask].copy() if not planes.empty else planes.copy()
     historial = planes[~active_mask].copy() if not planes.empty else planes.copy()
 
@@ -762,7 +755,7 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
                 with ui.column().classes("w-full gap-0 px-5 pb-4"):
                     for idx_h, plan in enumerate(historial.to_dict("records")):
                         pid = int(plan["id"])
-                        completed = _is_plan_completed(plan)
+                        completed = plan_completado(plan)
                         is_cancelled = int(plan["activo"]) == 0
                         badge_html = (
                             '<span class="lm-pill lm-pill-income">Completado</span>'

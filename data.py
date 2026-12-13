@@ -516,9 +516,7 @@ def contar_por_revisar(df: pd.DataFrame) -> int:
     """Count transactions that are either unreviewed (revisado == 0) or uncategorized."""
     if df.empty:
         return 0
-    unreviewed = df["revisado"].fillna(0).astype(int) == 0 if "revisado" in df.columns else False
-    uncat = df["categoria"].isna() | (df["categoria"].astype(str).str.strip() == "")
-    return int((unreviewed | uncat).sum())
+    return int(por_revisar_mask(df).sum())
 
 
 def _read_first_ok(conn: sqlite3.Connection, queries: tuple[str, ...]) -> pd.DataFrame:
@@ -592,11 +590,6 @@ def actualizar_transaccion(
                 categoria_id=?, tipo_abono_id=?, revisado=?
             WHERE id=?
         """, (fecha, monto, clasificacion, descripcion, quien, categoria_id, tipo_abono_id, revisado, id))
-
-
-def actualizar_categoria_transaccion(tx_id: int, categoria_id: int, marcar_revisado: bool = True):
-    """Quick 1-click recategorization for a transaction."""
-    actualizar_categoria_transacciones([tx_id], categoria_id, marcar_revisado=marcar_revisado)
 
 
 def actualizar_categoria_transacciones(ids: list[int], categoria_id: int, marcar_revisado: bool = True):
@@ -692,15 +685,7 @@ def cargar_presupuestos(mtime=None) -> pd.DataFrame:
 
 
 def guardar_presupuesto(categoria_id: int, monto_mensual: float):
-    with _db() as conn:
-        if monto_mensual <= 0:
-            conn.execute("DELETE FROM presupuestos WHERE categoria_id=?", (categoria_id,))
-        else:
-            conn.execute("""
-                INSERT INTO presupuestos (categoria_id, monto_mensual)
-                VALUES (?, ?)
-                ON CONFLICT(categoria_id) DO UPDATE SET monto_mensual = excluded.monto_mensual
-            """, (categoria_id, float(monto_mensual)))
+    guardar_presupuestos_lote([(categoria_id, monto_mensual)])
 
 
 def guardar_presupuestos_lote(items: list[tuple[int, float]]):
@@ -763,6 +748,31 @@ def toggle_tipo_abono_activo(abono_id: int, activo: bool):
 
 # ── Filters & KPIs ────────────────────────────────────────────────────────────
 
+def egresos_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Return actual expense outflows (egreso classification AND monto < 0).
+
+    Positive 'Ajuste de Gastos' reversals are excluded so spend totals stay accurate.
+    """
+    if df.empty:
+        return df
+    return df[(df["clasificacion"].isin(CLASIFICACION_EGRESO)) & (df["monto"] < 0)]
+
+
+def por_revisar_mask(df: pd.DataFrame) -> pd.Series:
+    """Boolean mask for transactions that are unreviewed (revisado == 0) or uncategorized."""
+    unreviewed = df["revisado"].fillna(0).astype(int) == 0 if "revisado" in df.columns else False
+    uncat = df["categoria"].isna() | (df["categoria"].astype(str).str.strip() == "")
+    return unreviewed | uncat
+
+
+def plan_completado(plan) -> bool:
+    """True when a fixed-term plan has all its installments paid."""
+    if str(plan.get("tipo", "")) == TIPO_RECURRENTE:
+        return False
+    total_c = int(plan.get("num_cuotas") or 0)
+    return total_c > 0 and int(plan.get("cuotas_pagadas") or 0) >= total_c
+
+
 def aplicar_filtros(df, periodos, quien, tipo):
     if periodos:
         df = df[df["mes_año"].isin(periodos)]
@@ -777,19 +787,23 @@ def aplicar_filtros(df, periodos, quien, tipo):
     return df
 
 
+def _period_totals(df: pd.DataFrame) -> tuple[float, float, float, float, float, float]:
+    """Compute (cash_in, cash_out, cash_bal, card_bal, all_in, all_out) for a filtered frame."""
+    is_cash = df["metodo_pago"].isin(METODOS_EFECTIVO)
+    df_cash = df[is_cash]
+    df_card = df[~is_cash]
+    cash_in = float(df_cash[df_cash["monto"] > 0]["monto"].sum())
+    cash_out = float(abs(df_cash[df_cash["monto"] < 0]["monto"].sum()))
+    cash_bal = float(df_cash["monto"].sum())
+    card_bal = float(df_card["monto"].sum())
+    all_in = float(df[df["clasificacion"].isin(CLASIFICACION_INGRESO)]["monto"].sum())
+    all_out = float(abs(egresos_df(df)["monto"].sum()))
+    return cash_in, cash_out, cash_bal, card_bal, all_in, all_out
+
+
 def calcular_kpis(df, df_todas=None, quien="Todos", tipo="Todos") -> dict:
     """Compute cash/card KPIs, savings rate, and vs-prior-month deltas for a single selected month."""
-    df_cash = df[df["metodo_pago"].isin(METODOS_EFECTIVO)]
-    df_card = df[~df["metodo_pago"].isin(METODOS_EFECTIVO)]
-
-    total_ingresos = float(df_cash[df_cash["monto"] > 0]["monto"].sum())
-    total_egresos = float(abs(df_cash[df_cash["monto"] < 0]["monto"].sum()))
-    balance = float(df_cash["monto"].sum())
-    card_balance = float(df_card["monto"].sum())
-
-    # Overall savings rate using total income vs total outflows across all payment methods
-    all_ingresos = float(df[df["clasificacion"].isin(CLASIFICACION_INGRESO)]["monto"].sum())
-    all_egresos = float(abs(df[(df["clasificacion"].isin(CLASIFICACION_EGRESO)) & (df["monto"] < 0)]["monto"].sum()))
+    total_ingresos, total_egresos, balance, card_balance, all_ingresos, all_egresos = _period_totals(df)
     tasa_ahorro = ((all_ingresos - all_egresos) / all_ingresos * 100.0) if all_ingresos > 0 else None
 
     # Deltas are only meaningful against a single reference month; when the user has
@@ -808,19 +822,14 @@ def calcular_kpis(df, df_todas=None, quien="Todos", tipo="Todos") -> dict:
                 # Apply the same persona/tipo filters as the current period so the
                 # delta compares like against like (df is already filtered by them).
                 df_prev = aplicar_filtros(df_todas, [periodo_prev], quien, tipo)
-                df_prev_cash = df_prev[df_prev["metodo_pago"].isin(METODOS_EFECTIVO)]
-                df_prev_card = df_prev[~df_prev["metodo_pago"].isin(METODOS_EFECTIVO)]
-                delta_ingresos = total_ingresos - float(df_prev_cash[df_prev_cash["monto"] > 0]["monto"].sum())
-                delta_egresos = total_egresos - float(abs(df_prev_cash[df_prev_cash["monto"] < 0]["monto"].sum()))
-                delta_balance = balance - float(df_prev_cash["monto"].sum())
-                delta_card = card_balance - float(df_prev_card["monto"].sum())
+                p_in, p_out, p_bal, p_card, p_all_in, p_all_out = _period_totals(df_prev)
+                delta_ingresos = total_ingresos - p_in
+                delta_egresos = total_egresos - p_out
+                delta_balance = balance - p_bal
+                delta_card = card_balance - p_card
 
-                prev_all_ing = float(df_prev[df_prev["clasificacion"].isin(CLASIFICACION_INGRESO)]["monto"].sum())
-                prev_all_egr = float(
-                    abs(df_prev[(df_prev["clasificacion"].isin(CLASIFICACION_EGRESO)) & (df_prev["monto"] < 0)]["monto"].sum())
-                )
-                if tasa_ahorro is not None and prev_all_ing > 0:
-                    prev_rate = (prev_all_ing - prev_all_egr) / prev_all_ing * 100.0
+                if tasa_ahorro is not None and p_all_in > 0:
+                    prev_rate = (p_all_in - p_all_out) / p_all_in * 100.0
                     delta_tasa_ahorro = round(tasa_ahorro - prev_rate, 1)
 
     return {
@@ -852,11 +861,8 @@ def gastos_tech(df: pd.DataFrame) -> pd.DataFrame:
 
     if df.empty or "grupo_categoria" not in df.columns:
         return df.iloc[0:0].assign(gasto=pd.Series(dtype=float), proveedor=pd.Series(dtype=str))
-    sub = df[
-        (df["grupo_categoria"] == TECH_GRUPO)
-        & (df["clasificacion"].isin(CLASIFICACION_EGRESO))
-        & (df["monto"] < 0)
-    ].copy()
+    eg = egresos_df(df)
+    sub = eg[eg["grupo_categoria"] == TECH_GRUPO].copy()
     sub["gasto"] = sub["monto"].abs()
     sub["proveedor"] = sub["descripcion"].apply(nombre_proveedor)
     return sub

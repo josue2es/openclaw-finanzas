@@ -3,8 +3,8 @@ from typing import Callable
 import pandas as pd
 from nicegui import ui
 
-from config import BRAND_TEAL, CLASIFICACION_EGRESO
-from data import cargar_presupuestos, guardar_presupuesto, guardar_presupuestos_lote
+from config import BRAND_TEAL
+from data import cargar_presupuestos, egresos_df, guardar_presupuesto, guardar_presupuestos_lote
 from ui_components import category_badge_style, empty_state, esc, format_currency, kpi_card
 
 
@@ -19,11 +19,7 @@ def render_presupuestos(
     months_scale = max(1, n_periodos)
 
     # Calculate actual spending per category for the selected period(s)
-    egresos = (
-        df[(df["clasificacion"].isin(CLASIFICACION_EGRESO)) & (df["monto"] < 0)]
-        if not df.empty
-        else pd.DataFrame(columns=["categoria", "monto"])
-    )
+    egresos = egresos_df(df)
     spent_by_cat: dict[str, float] = (
         egresos.groupby("categoria")["monto"].sum().abs().to_dict() if not egresos.empty else {}
     )

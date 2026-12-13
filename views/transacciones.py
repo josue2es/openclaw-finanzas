@@ -13,6 +13,7 @@ from data import (
     eliminar_transacciones,
     lookup_id,
     marcar_transacciones_revisadas,
+    por_revisar_mask,
 )
 from tecnologia import TECH_GRUPO
 from ui_components import (
@@ -51,7 +52,6 @@ def render_transacciones(
     render keeps search/filters/pagination intact after recategorizing, editing or deleting.
     """
     categorias_activas, _ = cargar_catalogos(solo_activos=True)
-    cat_nombres_activas = categorias_activas["nombre"].tolist()
 
     monto_min_all = float(df["monto"].min()) if not df.empty else 0.0
     monto_max_all = float(df["monto"].max()) if not df.empty else 0.0
@@ -174,9 +174,7 @@ def render_transacciones(
             return sub
 
         if local["solo_por_revisar"]:
-            unrev = sub["revisado"].fillna(0).astype(int) == 0 if "revisado" in sub.columns else False
-            uncat = sub["categoria"].isna() | (sub["categoria"].astype(str).str.strip() == "")
-            sub = sub[unrev | uncat]
+            sub = sub[por_revisar_mask(sub)]
 
         q = (local["search"] or "").strip()
         if q:

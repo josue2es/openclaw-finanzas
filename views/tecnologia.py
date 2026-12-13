@@ -4,11 +4,11 @@ import pandas as pd
 from nicegui import ui
 
 from charts import grafica_tech_mensual, grafica_tech_proveedores
-from config import CLASIFICACION_EGRESO
 from data import (
     actualizar_categorias_lote,
     aplicar_filtros,
     cargar_catalogos,
+    egresos_df,
     gastos_tech,
     sugerencias_tech,
 )
@@ -42,7 +42,7 @@ def resumen_tech_periodo(df: pd.DataFrame) -> dict:
     """Totals used both by this tab and by the compact strip in Resumen."""
     tech = gastos_tech(df)
     total = float(tech["gasto"].sum()) if not tech.empty else 0.0
-    egresos = df[(df["clasificacion"].isin(CLASIFICACION_EGRESO)) & (df["monto"] < 0)] if not df.empty else df
+    egresos = egresos_df(df)
     total_gastos = float(egresos["monto"].abs().sum()) if not egresos.empty else 0.0
     por_cat = tech.groupby("categoria")["gasto"].sum().to_dict() if not tech.empty else {}
     return {

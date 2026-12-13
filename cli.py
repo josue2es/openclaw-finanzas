@@ -13,11 +13,9 @@ import pandas as pd
 from config import (
     CLASIFICACIONES,
     CLASIFICACIONES_RECURRENTES,
-    CLASIFICACION_EGRESO,
     CLASIFICACION_INGRESO,
     DB_PATH,
     TIPO_OPCIONES,
-    TIPO_RECURRENTE,
 )
 from data import (
     actualizar_ahorro,
@@ -37,12 +35,15 @@ from data import (
     contar_cuotas_mes_o_vencidas,
     contar_por_revisar,
     db_mtime,
+    egresos_df,
     eliminar_transacciones,
     gastos_tech,
     guardar_presupuesto,
     init_planes_tables,
     marcar_cuota_pagada,
     marcar_transacciones_revisadas,
+    plan_completado,
+    por_revisar_mask,
     sugerencias_tech,
 )
 
@@ -132,7 +133,7 @@ def cmd_resumen(args):
     df = aplicar_filtros(df_todas, [mes], args.quien, args.tipo)
     kpis = calcular_kpis(df, df_todas=df_todas, quien=args.quien, tipo=args.tipo)
 
-    eg = df[(df["clasificacion"].isin(CLASIFICACION_EGRESO)) & (df["monto"] < 0)]
+    eg = egresos_df(df)
     top_cats = (
         eg.groupby("categoria")["monto"].sum().abs().sort_values(ascending=False).head(8)
         if not eg.empty
@@ -159,9 +160,7 @@ def cmd_listar(args):
     sub = aplicar_filtros(df_todas, periodos, args.quien, args.tipo)
 
     if args.por_revisar:
-        unrev = sub["revisado"].fillna(0).astype(int) == 0
-        uncat = sub["categoria"].isna() | (sub["categoria"].astype(str).str.strip() == "")
-        sub = sub[unrev | uncat]
+        sub = sub[por_revisar_mask(sub)]
     if args.categoria:
         sub = sub[sub["categoria"].fillna("").str.lower() == args.categoria.strip().lower()]
     if args.metodo:
@@ -439,7 +438,7 @@ def cmd_presupuestos(args):
     df = aplicar_filtros(df_todas, [mes], args.quien, "Todos")
     pres = cargar_presupuestos()
 
-    eg = df[(df["clasificacion"].isin(CLASIFICACION_EGRESO)) & (df["monto"] < 0)]
+    eg = egresos_df(df)
     spent_by_cat = eg.groupby("categoria")["monto"].sum().abs().to_dict() if not eg.empty else {}
 
     budgeted = []
@@ -498,13 +497,7 @@ def cmd_recurrentes(args):
     planes = cargar_planes(mtime)
     cuotas = cargar_cuotas(mtime)
 
-    def _completed(r) -> bool:
-        if str(r.get("tipo", "")) == TIPO_RECURRENTE:
-            return False
-        tc = int(r.get("num_cuotas") or 0)
-        return tc > 0 and int(r.get("cuotas_pagadas") or 0) >= tc
-
-    activos = planes[(planes["activo"] == 1) & (~planes.apply(_completed, axis=1))] if not planes.empty else planes
+    activos = planes[(planes["activo"] == 1) & (~planes.apply(plan_completado, axis=1))] if not planes.empty else planes
     egresos = activos[activos["clasificacion"] != "Ingreso Recurrente"] if not activos.empty else activos
     compromiso = round(float(egresos["monto_cuota"].sum()), 2) if not egresos.empty else 0.0
 

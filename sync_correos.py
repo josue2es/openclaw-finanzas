@@ -170,13 +170,6 @@ def strip_html(html: str) -> str:
 
 # ─── Himalaya helpers ─────────────────────────────────────────────────────────
 
-def himalaya_search(query: str, page_size: int = 100) -> list:
-    """Busca correos con himalaya envelope list y devuelve lista de dicts."""
-    cmd = f"himalaya envelope list --page-size {page_size} {query}"
-    result = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30)
-    return parse_envelope_list(result.stdout)
-
-
 def parse_envelope_list(output: str) -> list:
     """Parsea la tabla de salida de himalaya envelope list.
     
@@ -300,11 +293,8 @@ def parse_abono_fecha(fecha_raw: str):
             pass
     m = re.search(r"(\d+) de (\w+) de (\d+)", fecha_raw)
     if m:
-        meses = {"enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5,
-                 "junio": 6, "julio": 7, "agosto": 8, "septiembre": 9,
-                 "octubre": 10, "noviembre": 11, "diciembre": 12}
         dia = int(m.group(1))
-        mes = meses.get(m.group(2).lower(), 0)
+        mes = MESES_ES.get(m.group(2).lower(), 0)
         año = int(m.group(3))
         if mes:
             return f"{año}-{mes:02d}-{dia:02d}"
@@ -1109,7 +1099,6 @@ def run(days_back: int = DAYS_BACK_DEFAULT, dry_run: bool = False,
 
     for e in all_emails.values():
         subject_lower = e["subject"].lower()
-        from_lower = e["from"].lower()
         from_norm = normalize_sender(e["from"])
 
         # Remitentes que nunca son transacciones

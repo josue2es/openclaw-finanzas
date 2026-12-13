@@ -4,12 +4,12 @@ import pandas as pd
 
 from config import (
     CHART_PALETTE,
-    CLASIFICACION_EGRESO,
     CLASIFICACION_INGRESO,
     get_chart_layout,
     get_chart_layout_pie,
     get_theme,
 )
+from data import egresos_df as _egresos
 from tecnologia import TECH_CATEGORIAS, color_categoria_tech
 
 PLOTLY_CONFIG = {"displayModeBar": False, "responsive": True}
@@ -18,12 +18,6 @@ _MONO = "Inconsolata, monospace"
 
 def _figure(data: list[dict], layout: dict) -> dict:
     return {"data": data, "layout": layout, "config": PLOTLY_CONFIG}
-
-
-def _egresos(df: pd.DataFrame) -> pd.DataFrame:
-    # Both filters are required: "Ajuste de Gastos" rows are in CLASIFICACION_EGRESO
-    # but can carry positive amounts (reversals). monto < 0 keeps only actual outflows.
-    return df[(df["clasificacion"].isin(CLASIFICACION_EGRESO)) & (df["monto"] < 0)]
 
 
 def _horizontal_legend(t: dict, *, x: float = 0, xanchor: str = "left", traceorder: str | None = None) -> dict:
