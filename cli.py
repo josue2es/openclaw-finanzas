@@ -21,6 +21,8 @@ from config import (
 )
 from data import (
     actualizar_ahorro,
+    actualizar_categoria,
+    actualizar_categorias_lote,
     actualizar_categoria_transacciones,
     actualizar_plan_campos,
     actualizar_transaccion,
@@ -41,6 +43,7 @@ from data import (
     init_planes_tables,
     marcar_cuota_pagada,
     marcar_transacciones_revisadas,
+    sugerencias_tech,
 )
 
 _ALL_CLASIFICACIONES = CLASIFICACIONES + CLASIFICACIONES_RECURRENTES
@@ -96,6 +99,11 @@ def _tx_to_dict(r) -> dict:
         "clasificacion": str(r["clasificacion"]) if pd.notna(r["clasificacion"]) else None,
         "descripcion": str(r["descripcion"]) if pd.notna(r["descripcion"]) else "",
         "categoria": str(r["categoria"]) if pd.notna(r["categoria"]) else None,
+        "grupo": (
+            str(r["grupo_categoria"])
+            if "grupo_categoria" in r and pd.notna(r["grupo_categoria"]) and str(r["grupo_categoria"]).strip()
+            else None
+        ),
         "metodo_pago": str(r["metodo_pago"]) if pd.notna(r["metodo_pago"]) else None,
         "quien": str(r["quien"]) if pd.notna(r["quien"]) else "",
         "revisado": bool(int(r["revisado"])) if "revisado" in r and pd.notna(r["revisado"]) else False,
@@ -346,6 +354,65 @@ def cmd_tecnologia(args):
             for _, r in tech.sort_values("fecha").iterrows()
         ],
     })
+
+
+def cmd_sugerencias_tech(args):
+    """Listar (o aplicar) reclasificaciones sugeridas hacia las categorías de Tecnología & IA."""
+    df_todas, _ = cargar_datos()
+    cats, _ = cargar_catalogos(solo_activos=True)
+    sug = sugerencias_tech(df_todas, cats)
+
+    if args.aplicar:
+        if args.ids:
+            pedidos = list(dict.fromkeys(args.ids))
+            invalidos = sorted(set(pedidos) - set(sug["id"].astype(int).tolist()))
+            if invalidos:
+                _err(
+                    f"Estos IDs no tienen sugerencia pendiente: {invalidos}",
+                    sugerencias_pendientes=len(sug),
+                    ayuda="Ejecuta 'sugerencias-tech' (sin --aplicar) para ver los IDs válidos.",
+                )
+            sug = sug[sug["id"].astype(int).isin(pedidos)]
+        asignaciones = [(int(r["id"]), int(r["sugerida_id"])) for _, r in sug.iterrows()]
+        actualizar_categorias_lote(asignaciones, marcar_revisado=True)
+        _out({
+            "ok": True,
+            "aplicadas": len(asignaciones),
+            "por_categoria": {str(k): int(v) for k, v in sug["sugerida"].value_counts().items()},
+            "ids": [tx_id for tx_id, _ in asignaciones],
+        })
+
+    total = len(sug)
+    por_categoria = {str(k): int(v) for k, v in sug["sugerida"].value_counts().items()}
+    if args.limite and args.limite > 0:
+        sug = sug.head(args.limite)
+    _out({
+        "ok": True,
+        "total": total,
+        "mostradas": len(sug),
+        "por_categoria": por_categoria,
+        "sugerencias": [
+            {
+                "id": int(r["id"]),
+                "fecha": r["fecha"].strftime("%Y-%m-%d") if pd.notna(r["fecha"]) else None,
+                "descripcion": r["descripcion"],
+                "monto": round(float(r["monto"]), 2),
+                "categoria_actual": str(r["categoria"]) if pd.notna(r["categoria"]) else None,
+                "proveedor": r["proveedor"],
+                "categoria_sugerida": r["sugerida"],
+            }
+            for _, r in sug.iterrows()
+        ],
+    })
+
+
+def cmd_grupo_categoria(args):
+    """Asignar (o quitar, con --grupo "") el grupo de una categoría."""
+    cats, _ = cargar_catalogos(solo_activos=False)
+    cat_id, cat_name = _resolve_catalog_item(cats, args.categoria, "Categoría")
+    grupo = (args.grupo or "").strip()
+    actualizar_categoria(cat_id, cat_name, grupo)
+    _out({"ok": True, "id": cat_id, "categoria": cat_name, "grupo": grupo or None})
 
 
 def cmd_aprobar(args):
@@ -672,6 +739,20 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--quien", default="Todos", help="Filtrar por persona")
     sp.add_argument("--meses", type=int, default=6, help="Meses de tendencia (default: 6)")
     sp.set_defaults(func=cmd_tecnologia)
+
+    sp = sub.add_parser(
+        "sugerencias-tech",
+        help="Listar (o aplicar con --aplicar) pagos de proveedores tech que están en otra categoría",
+    )
+    sp.add_argument("--aplicar", action="store_true", help="Aplicar las sugerencias (todas, o solo --ids)")
+    sp.add_argument("--ids", type=int, nargs="+", help="Con --aplicar: solo estos IDs")
+    sp.add_argument("--limite", type=int, default=50, help="Máximo a listar (default: 50; 0 = todas)")
+    sp.set_defaults(func=cmd_sugerencias_tech)
+
+    sp = sub.add_parser("grupo-categoria", help='Asignar el grupo de una categoría (--grupo "" lo quita)')
+    sp.add_argument("--categoria", required=True, help="Nombre de la categoría")
+    sp.add_argument("--grupo", required=True, help='Ej. "Tecnología & IA"; "" para quitar el grupo')
+    sp.set_defaults(func=cmd_grupo_categoria)
 
     sp = sub.add_parser("aprobar", help="Marcar transacciones como revisadas")
     sp.add_argument("--ids", type=int, nargs="+", help="IDs a aprobar")
