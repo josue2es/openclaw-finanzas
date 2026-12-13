@@ -12,13 +12,14 @@ A personal finance dashboard built on **NiceGUI + SQLite**, designed to run alon
 
 | View | What you get |
 |---|---|
-| 📊 **Resumen** | Monthly KPIs (income, expenses, cash balance, card balance) with vs-prior-month deltas, savings rate (*Tasa de Ahorro*), budget snapshot, and 6 interactive charts |
-| 📋 **Transacciones** | Add / edit / delete entries, 1-click category pills, review queue (*Por revisar* for email-synced entries), live filtered totals bar, bulk approve/delete, CSV export, full-text search & advanced filters |
+| 📊 **Resumen** | Monthly KPIs (income, expenses, cash balance, card balance) with vs-prior-month deltas, savings rate (*Tasa de Ahorro*), budget snapshot, Tecnología & IA snapshot, and 6 interactive charts |
+| 📋 **Transacciones** | Add / edit / delete entries, 1-click category pills, review queue (*Por revisar* for email-synced entries), live filtered totals bar, bulk approve/recategorize/delete, CSV export, full-text search & advanced filters (kept after every edit) |
+| 🧠 **Tecnología & IA** | AI subscriptions vs API usage, hosting/infra, voice & TTS providers: KPIs, 12-month stacked trend, spend per provider, provider × month table, and 1-click reclassification suggestions for history |
 | 🥧 **Presupuestos** | Monthly spending caps per category with color-coded progress bars (teal / amber / red) and batch editor |
 | 📅 **Calendario** | Monthly cash-flow calendar showing daily income/expenses, scheduled recurring bills, and per-day drilldown |
 | 🔄 **Recurrentes** | Perpetual subscriptions with inline *Auto-pago* toggle, installment plans (`plazo_fijo`) with progress bars, plan editing, and completed/cancelled history |
 | 🏦 **Ahorros** | Full CRUD for savings/investment accounts, 1-click balance updates, bar & donut charts, and sortable table |
-| 🏷️ **Catálogos** | Add, rename, and archive/reactivate categories and payment methods (`tipos_abono`) |
+| 🏷️ **Catálogos** | Add, rename, group (e.g. *Tecnología & IA*), and archive/reactivate categories and payment methods (`tipos_abono`) |
 
 **Also:**
 - Light mode by default (inspired by Lunch Money's clean teal & gold aesthetic) with a **Dark Mode** toggle persisted per user
@@ -178,6 +179,7 @@ cd /home/hermes/finanzas
 .venv/bin/python cli.py agregar --monto 150 --desc "Costco" --categoria Supermercado --metodo "Visa Oro"
 .venv/bin/python cli.py por-revisar
 .venv/bin/python cli.py pagar-cuota --plan "Netflix"
+.venv/bin/python cli.py tecnologia --mes 2026-11
 ```
 
 See [SKILL.md](SKILL.md) for the complete command reference formatted as an Agent Skill (you can point your agent directly to `/home/hermes/finanzas/SKILL.md` or symlink it into your skills directory).
@@ -190,6 +192,7 @@ See [SKILL.md](SKILL.md) for the complete command reference formatted as an Agen
 /home/hermes/finanzas/
 ├── app.py                  # Entry point — NiceGUI shell, sidebar, filters, routing
 ├── cli.py                  # Agent-friendly JSON CLI wrapper over data.py
+├── tecnologia.py           # Tecnología & IA categories, palette & provider detection rules
 ├── SKILL.md                # Agent Skill guide for cli.py workflows
 ├── config.py               # Env config, DB path, constants, Lunch Money theme & CSS
 ├── auth.py                 # Password check (.env), session auth, fail2ban logging, login UI
@@ -198,7 +201,8 @@ See [SKILL.md](SKILL.md) for the complete command reference formatted as an Agen
 ├── ui_components.py        # Reusable KPI cards, chart cards, category pills, empty states
 ├── views/
 │   ├── resumen.py          # Overview KPIs, savings rate, budget snapshot & 6 charts
-│   ├── transacciones.py    # Interactive table, review queue, 1-click recategorize, totals & CSV
+│   ├── transacciones.py    # Interactive table, review queue, 1-click & bulk recategorize, totals & CSV
+│   ├── tecnologia.py       # AI / hosting / voice / TTS spend by month & provider, reclassify suggestions
 │   ├── presupuestos.py     # Monthly category budgets with progress bars & batch config
 │   ├── calendario.py       # Monthly cash-flow & scheduled bills calendar
 │   ├── recurrentes.py      # Subscriptions, inline auto-pago, installments, edit & history
@@ -265,6 +269,14 @@ Lookup table for expense/income categories.
 | `id` | INTEGER PK | — |
 | `nombre` | TEXT | Category name |
 | `activo` | INTEGER | `1` = visible in forms; `0` = hidden |
+| `grupo` | TEXT | Optional group. Categories in `Tecnología & IA` feed the Tecnología & IA tab |
+
+On first start after upgrading, the app adds `grupo` and creates six categories in the
+`Tecnología & IA` group: *IA - Suscripciones*, *IA - API*, *Hosting & Infraestructura*,
+*Voz & Telefonía*, *TTS & Audio IA* and *Software & Herramientas* (existing categories with
+the same name are reused). `sync_correos.py` auto-assigns them using the provider rules in
+[tecnologia.py](tecnologia.py) (OpenAI, Anthropic, ElevenLabs, Twilio, Hetzner, …); add a
+rule there to teach it a new provider.
 
 ### `planes_pago`
 

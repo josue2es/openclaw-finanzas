@@ -14,6 +14,7 @@ from charts import (
 from config import CLASIFICACION_EGRESO
 from data import calcular_kpis, cargar_presupuestos
 from ui_components import chart_card, empty_state, esc, format_currency, kpi_card
+from views.tecnologia import render_tech_strip
 
 
 def render_resumen(
@@ -148,6 +149,9 @@ def render_resumen(
                     ui.linear_progress(value=min(ratio, 1.0), show_value=False).props(
                         f"rounded size=8px color={bar_color} track-color=grey-4"
                     ).classes("w-full")
+
+    # ── Tecnología & IA snapshot (links to its own tab) ──────────────────────
+    render_tech_strip(df, dark=dark, on_navigate=on_navigate)
 
     # ── 6 Charts in a responsive 2-column grid ───────────────────────────────
     with ui.element("div").classes("grid grid-cols-1 lg:grid-cols-2 gap-5 w-full mt-5"):

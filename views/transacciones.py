@@ -1,3 +1,4 @@
+import math
 from datetime import date
 from typing import Callable
 
@@ -6,13 +7,14 @@ from nicegui import ui
 
 from config import BRAND_TEAL
 from data import (
-    actualizar_categoria_transaccion,
+    actualizar_categoria_transacciones,
     cargar_catalogos,
     contar_por_revisar,
     eliminar_transacciones,
     lookup_id,
     marcar_transacciones_revisadas,
 )
+from tecnologia import TECH_GRUPO
 from ui_components import (
     category_badge_style,
     empty_state,
@@ -22,13 +24,32 @@ from ui_components import (
 
 _SEARCH_COLS = ["descripcion", "categoria", "metodo_pago", "quien", "clasificacion"]
 
+# Default values for the view's local filters. The dict itself lives in the page state
+# (app.py) so filters survive every re-render triggered by a data change.
+_FILTER_DEFAULTS = {
+    "search": "",
+    "quien": [],
+    "clasificacion": [],
+    "categoria": [],
+    "metodo": [],
+    "solo_por_revisar": False,
+    "monto_range": None,  # None = full range (no amount filter)
+    "pagination": None,
+    "expanded": False,
+}
+
 
 def render_transacciones(
     df: pd.DataFrame,
     on_data_changed: Callable[[], None],
     dark: bool = False,
+    filtros: dict | None = None,
 ):
-    """Render the Lunch Money-inspired Transactions view with review queue, inline recategorization, totals bar & CSV export."""
+    """Render the Lunch Money-inspired Transactions view with review queue, inline recategorization, totals bar & CSV export.
+
+    `filtros` is a dict owned by the caller (page state). Passing the same dict on every
+    render keeps search/filters/pagination intact after recategorizing, editing or deleting.
+    """
     categorias_activas, _ = cargar_catalogos(solo_activos=True)
     cat_nombres_activas = categorias_activas["nombre"].tolist()
 
@@ -36,17 +57,20 @@ def render_transacciones(
     monto_max_all = float(df["monto"].max()) if not df.empty else 0.0
     has_range = (not df.empty) and (monto_min_all < monto_max_all)
     total_por_revisar = contar_por_revisar(df)
+    full_range = {"min": round(monto_min_all, 2), "max": round(monto_max_all, 2)}
 
-    local = {
-        "search": "",
-        "quien": [],
-        "clasificacion": [],
-        "categoria": [],
-        "metodo": [],
-        "solo_por_revisar": False,
-        "monto_range": {"min": monto_min_all, "max": monto_max_all} if has_range else None,
-        "selected_rows": [],
-    }
+    local = filtros if filtros is not None else {}
+    for key, default in _FILTER_DEFAULTS.items():
+        local.setdefault(key, list(default) if isinstance(default, list) else default)
+    local["selected_rows"] = []
+
+    # A persisted amount range may fall outside the new data's bounds — clamp it.
+    if has_range and local["monto_range"] is not None:
+        rmin = min(max(float(local["monto_range"]["min"]), full_range["min"]), full_range["max"])
+        rmax = max(min(float(local["monto_range"]["max"]), full_range["max"]), rmin)
+        local["monto_range"] = None if (rmin, rmax) == (full_range["min"], full_range["max"]) else {
+            "min": rmin, "max": rmax
+        }
 
     # ── Dialogs ──────────────────────────────────────────────────────────────
     tx_dialog = ui.dialog()
@@ -83,39 +107,65 @@ def render_transacciones(
 
         del_dialog.open()
 
-    def open_quick_cat_dialog(row_data: dict):
-        """1-click category reassignment popover for fast Lunch Money-style triage."""
+    def open_quick_cat_dialog(ids: list[int], titulo: str, subtitulo: str, current_cat: str | None = None):
+        """1-click category reassignment for one or many transactions (Lunch Money-style triage)."""
         cat_dialog.clear()
-        tx_id = int(row_data["id"])
-        current_cat = row_data.get("categoria")
+        grupos: dict[str, list[str]] = {}
+        for _, c in categorias_activas.iterrows():
+            grupos.setdefault(str(c.get("grupo") or "").strip(), []).append(str(c["nombre"]))
+        # General categories first, then each named group (Tecnología & IA last for focus).
+        orden = sorted(grupos, key=lambda g: (g != "", g == TECH_GRUPO, g))
 
-        with cat_dialog, ui.card().classes("lm-dialog-card w-full max-w-sm p-5 gap-3"):
-            with ui.row().classes("w-full items-center justify-between"):
+        with cat_dialog, ui.card().classes("lm-dialog-card w-full max-w-md p-5 gap-3"):
+            with ui.row().classes("w-full items-center justify-between no-wrap"):
                 with ui.column().classes("gap-0"):
-                    ui.label("Cambiar categoría").classes("text-sm font-bold")
-                    ui.label(row_data.get("descripcion") or f"Transacción #{tx_id}").classes(
-                        "text-xs max-w-[240px] truncate"
-                    ).style("color: var(--lm-muted);")
+                    ui.label(titulo).classes("text-sm font-bold")
+                    ui.label(subtitulo).classes("text-xs max-w-[300px] truncate").style(
+                        "color: var(--lm-muted);"
+                    )
                 ui.button(icon="close", on_click=cat_dialog.close).props("flat round dense size=sm")
 
-            with ui.row().classes("w-full gap-1.5 flex-wrap"):
-                for cat_name in cat_nombres_activas:
-                    is_curr = cat_name == current_cat
-                    pill_style = category_badge_style(cat_name, dark=dark)
-                    border = "box-shadow: 0 0 0 2px var(--lm-teal);" if is_curr else ""
+            for grupo in orden:
+                if len(orden) > 1:
+                    ui.label(grupo or "General").classes(
+                        "text-[10px] font-bold uppercase tracking-widest mt-1"
+                    ).style("color: var(--lm-muted);")
+                with ui.row().classes("w-full gap-1.5 flex-wrap"):
+                    for cat_name in grupos[grupo]:
+                        is_curr = cat_name == current_cat
+                        pill_style = category_badge_style(cat_name, dark=dark)
+                        border = "box-shadow: 0 0 0 2px var(--lm-teal);" if is_curr else ""
 
-                    def pick_cat(cn=cat_name):
-                        cat_id = lookup_id(categorias_activas, cn)
-                        actualizar_categoria_transaccion(tx_id, cat_id, marcar_revisado=True)
-                        cat_dialog.close()
-                        ui.notify(f"Categoría actualizada a '{cn}' y marcada como revisada.", type="positive")
-                        on_data_changed()
+                        def pick_cat(cn=cat_name):
+                            cat_id = lookup_id(categorias_activas, cn)
+                            actualizar_categoria_transacciones(ids, cat_id, marcar_revisado=True)
+                            cat_dialog.close()
+                            n = len(ids)
+                            msg = (
+                                f"Categoría actualizada a '{cn}' y marcada como revisada."
+                                if n == 1
+                                else f"{n} transacciones movidas a '{cn}' y marcadas como revisadas."
+                            )
+                            ui.notify(msg, type="positive")
+                            on_data_changed()
 
-                    ui.button(cat_name, on_click=pick_cat).props("flat dense no-caps").classes(
-                        "rounded-full px-3 py-1 text-xs font-semibold"
-                    ).style(f"{pill_style} {border}")
+                        ui.button(cat_name, on_click=pick_cat).props("flat dense no-caps").classes(
+                            "rounded-full px-3 py-1 text-xs font-semibold"
+                        ).style(f"{pill_style} {border}")
 
         cat_dialog.open()
+
+    def open_bulk_cat_dialog():
+        ids = [int(r["id"]) for r in local["selected_rows"]]
+        if not ids:
+            return
+        cats = {r.get("categoria") for r in local["selected_rows"]}
+        open_quick_cat_dialog(
+            ids,
+            f"Cambiar categoría de {len(ids)} transacción(es)",
+            "Se asignará la misma categoría a todas las filas seleccionadas.",
+            current_cat=cats.pop() if len(cats) == 1 else None,
+        )
 
     # ── Filtering helper ─────────────────────────────────────────────────────
     def get_filtered_df() -> pd.DataFrame:
@@ -144,7 +194,7 @@ def render_transacciones(
             sub = sub[sub["categoria"].isin(local["categoria"])]
         if local["metodo"]:
             sub = sub[sub["metodo_pago"].isin(local["metodo"])]
-        if local["monto_range"] is not None:
+        if has_range and local["monto_range"] is not None:
             rmin = float(local["monto_range"]["min"])
             rmax = float(local["monto_range"]["max"])
             sub = sub[(sub["monto"] >= rmin) & (sub["monto"] <= rmax)]
@@ -196,6 +246,7 @@ def render_transacciones(
     # ── Top Toolbar Card (Search + Review Filter + Export + Actions) ─────────
     bulk_delete_btn = None
     bulk_review_btn = None
+    bulk_cat_btn = None
     review_toggle_btn = None
     count_badge = None
     tot_ing_lbl = None
@@ -210,6 +261,9 @@ def render_transacciones(
         if bulk_review_btn is not None:
             bulk_review_btn.set_visibility(n > 0)
             bulk_review_btn.text = f"Revisar ({n})"
+        if bulk_cat_btn is not None:
+            bulk_cat_btn.set_visibility(n > 0)
+            bulk_cat_btn.text = f"Categoría ({n})"
 
     def update_summary_totals(sub: pd.DataFrame):
         ing = float(sub[sub["monto"] > 0]["monto"].sum()) if not sub.empty else 0.0
@@ -228,7 +282,10 @@ def render_transacciones(
     with ui.element("div").classes("lm-card p-4 w-full flex flex-col gap-3"):
         with ui.row().classes("w-full items-center justify-between gap-2.5 flex-wrap"):
             search_input = (
-                ui.input(placeholder="Buscar descripción, categoría, método de pago, persona…")
+                ui.input(
+                    placeholder="Buscar descripción, categoría, método de pago, persona…",
+                    value=local["search"],
+                )
                 .props("outlined dense clearable debounce=180")
                 .classes("flex-1 min-w-[220px]")
             )
@@ -248,10 +305,23 @@ def render_transacciones(
                     f"Por revisar ({total_por_revisar})",
                     icon="pending_actions",
                     on_click=toggle_review_filter,
-                ).props("outline no-caps color=warning").classes(
+                ).props(
+                    "unelevated no-caps color=warning"
+                    if local["solo_por_revisar"]
+                    else "outline no-caps color=warning"
+                ).classes(
                     "rounded-xl px-3.5 text-xs font-semibold"
                 )
-                review_toggle_btn.set_visibility(total_por_revisar > 0)
+                # Keep the toggle visible while active so the user can turn it off even if
+                # the queue just became empty.
+                review_toggle_btn.set_visibility(total_por_revisar > 0 or local["solo_por_revisar"])
+
+                bulk_cat_btn = (
+                    ui.button("Categoría (0)", icon="sell", on_click=open_bulk_cat_dialog)
+                    .props("outline no-caps color=primary")
+                    .classes("rounded-xl px-3.5 text-xs font-semibold")
+                )
+                bulk_cat_btn.set_visibility(False)
 
                 def bulk_mark_reviewed():
                     ids = [int(r["id"]) for r in local["selected_rows"]]
@@ -295,44 +365,59 @@ def render_transacciones(
                 )
 
         # Collapsible Advanced Filters
-        with ui.expansion("Filtros avanzados", icon="tune").classes("w-full").props(
+        has_adv_filters = bool(
+            local["quien"] or local["clasificacion"] or local["categoria"] or local["metodo"]
+            or (has_range and local["monto_range"] is not None)
+        )
+        with ui.expansion(
+            "Filtros avanzados",
+            icon="tune",
+            value=bool(local["expanded"] or has_adv_filters),
+            on_value_change=lambda e: local.update({"expanded": bool(e.value)}),
+        ).classes("w-full").props(
             "dense header-class='text-xs font-semibold px-1' expand-separator"
         ):
             with ui.element("div").classes("grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 pb-1"):
-                quien_opts = sorted(df["quien"].dropna().unique().tolist()) if not df.empty else []
-                clas_opts = sorted(df["clasificacion"].dropna().unique().tolist()) if not df.empty else []
-                cat_opts = sorted(df["categoria"].dropna().unique().tolist()) if not df.empty else []
-                met_opts = sorted(df["metodo_pago"].dropna().unique().tolist()) if not df.empty else []
+                def opts(col: str, selected: list) -> list:
+                    # Keep persisted selections as options even if no row has that value
+                    # anymore (e.g. the last "Otros" row was just recategorized).
+                    present = set(df[col].dropna().unique().tolist()) if not df.empty else set()
+                    return sorted(present | set(selected))
 
                 sel_quien = ui.select(
-                    quien_opts, label="Quién", multiple=True, value=[]
+                    opts("quien", local["quien"]), label="Quién", multiple=True, value=list(local["quien"])
                 ).props("outlined dense use-chips clearable").classes("w-full")
                 sel_clas = ui.select(
-                    clas_opts, label="Clasificación", multiple=True, value=[]
+                    opts("clasificacion", local["clasificacion"]), label="Clasificación", multiple=True,
+                    value=list(local["clasificacion"]),
                 ).props("outlined dense use-chips clearable").classes("w-full")
                 sel_cat = ui.select(
-                    cat_opts, label="Categoría", multiple=True, value=[]
+                    opts("categoria", local["categoria"]), label="Categoría", multiple=True,
+                    value=list(local["categoria"]),
                 ).props("outlined dense use-chips clearable").classes("w-full")
                 sel_met = ui.select(
-                    met_opts, label="Método de pago", multiple=True, value=[]
+                    opts("metodo_pago", local["metodo"]), label="Método de pago", multiple=True,
+                    value=list(local["metodo"]),
                 ).props("outlined dense use-chips clearable").classes("w-full")
 
             range_slider = None
             range_caption = None
             if has_range:
+                init_range = local["monto_range"] or full_range
                 with ui.column().classes("w-full pt-3 gap-1"):
                     with ui.row().classes("w-full items-center justify-between"):
                         ui.label("Rango de monto").classes("text-xs font-semibold").style(
                             "color: var(--lm-muted);"
                         )
                         range_caption = ui.label(
-                            f"{format_currency(monto_min_all)} — {format_currency(monto_max_all)}"
+                            f"{format_currency(float(init_range['min']))} — "
+                            f"{format_currency(float(init_range['max']))}"
                         ).classes("lm-mono text-xs font-semibold")
                     range_slider = ui.range(
-                        min=round(monto_min_all, 2),
-                        max=round(monto_max_all, 2),
+                        min=full_range["min"],
+                        max=full_range["max"],
                         step=1.0,
-                        value={"min": round(monto_min_all, 2), "max": round(monto_max_all, 2)},
+                        value=dict(init_range),
                     ).props("color=primary").classes("w-full px-2")
 
             def clear_local_filters():
@@ -349,9 +434,8 @@ def render_transacciones(
                 sel_cat.value = []
                 sel_met.value = []
                 if has_range and range_slider is not None:
-                    val = {"min": round(monto_min_all, 2), "max": round(monto_max_all, 2)}
-                    local["monto_range"] = val
-                    range_slider.value = val
+                    local["monto_range"] = None
+                    range_slider.value = dict(full_range)
                     if range_caption is not None:
                         range_caption.text = f"{format_currency(monto_min_all)} — {format_currency(monto_max_all)}"
                 refresh_table()
@@ -412,13 +496,21 @@ def render_transacciones(
         {"name": "acciones", "label": "", "field": "id", "align": "right", "sortable": False},
     ]
 
+    pagination = dict(local["pagination"] or {"rowsPerPage": 25, "sortBy": "fecha", "descending": True})
+    rows_per_page = int(pagination.get("rowsPerPage") or 0)
+    if rows_per_page > 0:
+        # After recategorizing the last row of the last page, stay on the new last page.
+        max_page = max(1, math.ceil(len(initial_rows) / rows_per_page))
+        pagination["page"] = min(int(pagination.get("page") or 1), max_page)
+
     with ui.element("div").classes("lm-card w-full mt-3 overflow-hidden"):
         table = ui.table(
             columns=columns,
             rows=initial_rows,
             row_key="id",
             selection="multiple",
-            pagination={"rowsPerPage": 25, "sortBy": "fecha", "descending": True},
+            pagination=pagination,
+            on_pagination_change=lambda e: local.update({"pagination": dict(e.value or {})}),
         ).classes("lm-table w-full")
 
         table.add_slot(
@@ -536,8 +628,14 @@ def render_transacciones(
                 on_data_changed()
 
         def on_cat_row(e):
-            if isinstance(e.args, dict):
-                open_quick_cat_dialog(e.args)
+            row = e.args
+            if isinstance(row, dict):
+                open_quick_cat_dialog(
+                    [int(row["id"])],
+                    "Cambiar categoría",
+                    row.get("descripcion") or f"Transacción #{row['id']}",
+                    current_cat=row.get("categoria"),
+                )
 
         table.on("edit-row", on_edit_row)
         table.on("delete-row", on_delete_row)
@@ -548,6 +646,9 @@ def render_transacciones(
     def refresh_table():
         sub = get_filtered_df()
         rows = build_rows(sub)
+        # A filter change starts from page 1 (the previous page may not exist anymore).
+        table.pagination = {**(table.pagination or {}), "page": 1}
+        local["pagination"] = dict(table.pagination)
         table.rows = rows
         table.selected = []
         table.update()
@@ -566,7 +667,10 @@ def render_transacciones(
     if has_range and range_slider is not None:
         def on_range_change(e):
             if e.value:
-                local["monto_range"] = e.value
+                is_full = (
+                    float(e.value["min"]) <= full_range["min"] and float(e.value["max"]) >= full_range["max"]
+                )
+                local["monto_range"] = None if is_full else dict(e.value)
                 if range_caption is not None:
                     range_caption.text = (
                         f"{format_currency(float(e.value['min']))} — "

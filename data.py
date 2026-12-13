@@ -19,6 +19,7 @@ from config import (
     TIPO_RECURRENTE,
     TIPO_PLAZO_FIJO,
 )
+from tecnologia import TECH_CATEGORIAS, TECH_GRUPO
 
 _CACHE_LOCK = threading.Lock()
 _CACHE: dict[str, tuple[float, object]] = {}
@@ -213,8 +214,36 @@ def init_planes_tables():
             conn.commit()
         except sqlite3.OperationalError:
             pass  # already applied
+
+        # One-time migration: category groups (e.g. "Tecnología & IA"). The seed only runs
+        # the first time the column is created, so categories the user later renames or
+        # archives are never re-created behind their back.
+        try:
+            conn.execute("ALTER TABLE categorias ADD COLUMN grupo TEXT")
+            _seed_categorias_tech(conn)
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # already applied
     finally:
         conn.close()
+
+
+def _seed_categorias_tech(conn: sqlite3.Connection):
+    """Create the Tecnología & IA categories (or tag existing ones with the same name)."""
+    for nombre in TECH_CATEGORIAS:
+        row = conn.execute(
+            "SELECT id FROM categorias WHERE LOWER(nombre) = LOWER(?)", (nombre,)
+        ).fetchone()
+        if row:
+            conn.execute("UPDATE categorias SET grupo=? WHERE id=?", (TECH_GRUPO, row[0]))
+            continue
+        try:
+            conn.execute(
+                "INSERT INTO categorias (nombre, activo, grupo) VALUES (?, 1, ?)", (nombre, TECH_GRUPO)
+            )
+        except sqlite3.OperationalError:
+            # Older DBs without the `activo` column
+            conn.execute("INSERT INTO categorias (nombre, grupo) VALUES (?, ?)", (nombre, TECH_GRUPO))
 
 
 # ── Plans & Cuotas ────────────────────────────────────────────────────────────
@@ -430,21 +459,27 @@ def cargar_datos(mtime=None):
         mtime = db_mtime()
 
     def _load():
+        query = """
+            SELECT
+                t.id, t.fecha, t.monto, t.clasificacion,
+                t.descripcion, t.quien,
+                COALESCE(t.revisado, 0) AS revisado,
+                t.categoria_id,
+                t.tipo_abono_id,
+                c.nombre  AS categoria,
+                {grupo}   AS grupo_categoria,
+                ta.nombre AS metodo_pago,
+                ta.tipo   AS tipo_pago
+            FROM transacciones t
+            LEFT JOIN categorias  c  ON t.categoria_id  = c.id
+            LEFT JOIN tipos_abono ta ON t.tipo_abono_id = ta.id
+        """
         with _db_read() as conn:
-            transacciones = pd.read_sql("""
-                SELECT
-                    t.id, t.fecha, t.monto, t.clasificacion,
-                    t.descripcion, t.quien,
-                    COALESCE(t.revisado, 0) AS revisado,
-                    t.categoria_id,
-                    t.tipo_abono_id,
-                    c.nombre  AS categoria,
-                    ta.nombre AS metodo_pago,
-                    ta.tipo   AS tipo_pago
-                FROM transacciones t
-                LEFT JOIN categorias  c  ON t.categoria_id  = c.id
-                LEFT JOIN tipos_abono ta ON t.tipo_abono_id = ta.id
-            """, conn)
+            try:
+                transacciones = pd.read_sql(query.format(grupo="c.grupo"), conn)
+            except Exception:
+                # DB not migrated yet (grupo column missing) — keep the app usable.
+                transacciones = pd.read_sql(query.format(grupo="NULL"), conn)
             ahorros = pd.read_sql("SELECT * FROM ahorros", conn)
 
         transacciones["fecha"] = pd.to_datetime(transacciones["fecha"], errors="coerce")
@@ -483,14 +518,22 @@ def cargar_catalogos(mtime=None, solo_activos: bool = True):
             where = "WHERE COALESCE(activo, 1) = 1" if solo_activos else ""
             try:
                 categorias = pd.read_sql(
-                    f"SELECT id, nombre, COALESCE(activo, 1) AS activo FROM categorias {where} ORDER BY nombre",
+                    f"SELECT id, nombre, COALESCE(activo, 1) AS activo, COALESCE(grupo, '') AS grupo "
+                    f"FROM categorias {where} ORDER BY nombre",
                     conn,
                 )
             except Exception:
-                categorias = pd.read_sql(
-                    "SELECT id, nombre, 1 AS activo FROM categorias ORDER BY nombre",
-                    conn,
-                )
+                try:
+                    categorias = pd.read_sql(
+                        f"SELECT id, nombre, COALESCE(activo, 1) AS activo, '' AS grupo "
+                        f"FROM categorias {where} ORDER BY nombre",
+                        conn,
+                    )
+                except Exception:
+                    categorias = pd.read_sql(
+                        "SELECT id, nombre, 1 AS activo, '' AS grupo FROM categorias ORDER BY nombre",
+                        conn,
+                    )
             try:
                 tipos_abono = pd.read_sql(
                     f"SELECT id, nombre, COALESCE(tipo, '') AS tipo, COALESCE(alias, '') AS alias, "
@@ -533,17 +576,32 @@ def actualizar_transaccion(
 
 def actualizar_categoria_transaccion(tx_id: int, categoria_id: int, marcar_revisado: bool = True):
     """Quick 1-click recategorization for a transaction."""
+    actualizar_categoria_transacciones([tx_id], categoria_id, marcar_revisado=marcar_revisado)
+
+
+def actualizar_categoria_transacciones(ids: list[int], categoria_id: int, marcar_revisado: bool = True):
+    """Assign the same category to many transactions at once (bulk recategorization)."""
+    if not ids:
+        return
+    placeholders = ",".join(["?"] * len(ids))
+    set_clause = "categoria_id=?, revisado=1" if marcar_revisado else "categoria_id=?"
     with _db() as conn:
-        if marcar_revisado:
-            conn.execute(
-                "UPDATE transacciones SET categoria_id=?, revisado=1 WHERE id=?",
-                (categoria_id, tx_id),
-            )
-        else:
-            conn.execute(
-                "UPDATE transacciones SET categoria_id=? WHERE id=?",
-                (categoria_id, tx_id),
-            )
+        conn.execute(
+            f"UPDATE transacciones SET {set_clause} WHERE id IN ({placeholders})",
+            [categoria_id, *ids],
+        )
+
+
+def actualizar_categorias_lote(asignaciones: list[tuple[int, int]], marcar_revisado: bool = True):
+    """Apply a different category per transaction in one transaction: [(tx_id, categoria_id), ...]."""
+    if not asignaciones:
+        return
+    set_clause = "categoria_id=?, revisado=1" if marcar_revisado else "categoria_id=?"
+    with _db() as conn:
+        conn.executemany(
+            f"UPDATE transacciones SET {set_clause} WHERE id=?",
+            [(cat_id, tx_id) for tx_id, cat_id in asignaciones],
+        )
 
 
 def marcar_transacciones_revisadas(ids: list[int], revisado: int = 1):
@@ -641,14 +699,20 @@ def guardar_presupuestos_lote(items: list[tuple[int, float]]):
 
 # ── Catalogs (Categorías & Tipos de Abono) CRUD ──────────────────────────────
 
-def agregar_categoria(nombre: str):
+def agregar_categoria(nombre: str, grupo: str | None = None):
     with _db() as conn:
-        conn.execute("INSERT INTO categorias (nombre, activo) VALUES (?, 1)", (nombre,))
+        conn.execute(
+            "INSERT INTO categorias (nombre, activo, grupo) VALUES (?, 1, ?)",
+            (nombre, (grupo or "").strip() or None),
+        )
 
 
-def actualizar_categoria(cat_id: int, nombre: str):
+def actualizar_categoria(cat_id: int, nombre: str, grupo: str | None = None):
     with _db() as conn:
-        conn.execute("UPDATE categorias SET nombre=? WHERE id=?", (nombre, cat_id))
+        conn.execute(
+            "UPDATE categorias SET nombre=?, grupo=? WHERE id=?",
+            (nombre, (grupo or "").strip() or None, cat_id),
+        )
 
 
 def toggle_categoria_activo(cat_id: int, activo: bool):
@@ -754,3 +818,55 @@ def calcular_kpis(df, df_todas=None, quien="Todos", tipo="Todos") -> dict:
         "delta_card": round(delta_card, 2) if delta_card is not None else None,
         "periodo_prev": periodo_prev,
     }
+
+
+# ── Tecnología & IA ───────────────────────────────────────────────────────────
+
+def gastos_tech(df: pd.DataFrame) -> pd.DataFrame:
+    """Outflows whose category belongs to the Tecnología & IA group, with `gasto` and `proveedor`.
+
+    Same expense definition as the rest of the dashboard: an egreso clasificación AND
+    monto < 0 (positive "Ajuste de Gastos" reversals are not counted as spend).
+    """
+    from tecnologia import nombre_proveedor
+
+    if df.empty or "grupo_categoria" not in df.columns:
+        return df.iloc[0:0].assign(gasto=pd.Series(dtype=float), proveedor=pd.Series(dtype=str))
+    sub = df[
+        (df["grupo_categoria"] == TECH_GRUPO)
+        & (df["clasificacion"].isin(CLASIFICACION_EGRESO))
+        & (df["monto"] < 0)
+    ].copy()
+    sub["gasto"] = sub["monto"].abs()
+    sub["proveedor"] = sub["descripcion"].apply(nombre_proveedor)
+    return sub
+
+
+def sugerencias_tech(df: pd.DataFrame, categorias: pd.DataFrame) -> pd.DataFrame:
+    """Expenses outside the tech group whose description matches a known tech provider.
+
+    Returns one row per transaction with the suggested category name/id, so the user can
+    reclassify history in bulk. Suggestions pointing to inactive/missing categories are skipped.
+    """
+    from tecnologia import detectar_proveedor
+
+    cols = ["id", "fecha", "descripcion", "categoria", "monto", "proveedor", "sugerida", "sugerida_id"]
+    if df.empty or categorias.empty:
+        return pd.DataFrame(columns=cols)
+    grupo = df["grupo_categoria"] if "grupo_categoria" in df.columns else pd.Series(None, index=df.index)
+    cand = df[(grupo != TECH_GRUPO) & (df["clasificacion"].isin(CLASIFICACION_EGRESO))].copy()
+    if cand.empty:
+        return pd.DataFrame(columns=cols)
+
+    detect = cand["descripcion"].apply(detectar_proveedor)
+    cand = cand[detect.notna()].copy()
+    if cand.empty:
+        return pd.DataFrame(columns=cols)
+    cand["proveedor"] = detect[detect.notna()].apply(lambda d: d[0])
+    cand["sugerida"] = detect[detect.notna()].apply(lambda d: d[1])
+
+    id_por_nombre = dict(zip(categorias["nombre"], categorias["id"]))
+    cand["sugerida_id"] = cand["sugerida"].map(id_por_nombre)
+    cand = cand[cand["sugerida_id"].notna()]
+    cand["sugerida_id"] = cand["sugerida_id"].astype(int)
+    return cand.sort_values(["fecha", "id"], ascending=[False, False])[cols]

@@ -13,6 +13,7 @@ from data import (
     toggle_categoria_activo,
     toggle_tipo_abono_activo,
 )
+from tecnologia import TECH_GRUPO
 from ui_components import category_badge_style, esc
 
 _TIPOS_ABONO_TIPO = ["efectivo", "tarjeta", "transferencia", "otro"]
@@ -39,17 +40,31 @@ def render_catalogos(on_data_changed: Callable[[], None], dark: bool = False):
                 placeholder="Ej. Mascotas, Gimnasio...",
             ).props("outlined dense autofocus").classes("w-full")
 
+            # Groups let the dashboard treat several categories as one block — e.g. every
+            # category in "Tecnología & IA" shows up in that tab.
+            grupos_existentes = sorted(
+                {str(g).strip() for g in categorias["grupo"].tolist() if str(g).strip()} | {TECH_GRUPO}
+            )
+            curr_grupo = str(row_data.get("grupo") or "").strip() if is_edit else ""
+            f_grupo = ui.select(
+                ["", *grupos_existentes],
+                label="Grupo (opcional)",
+                value=curr_grupo,
+                new_value_mode="add-unique",
+            ).props("outlined dense clearable hint='Escribe para crear un grupo nuevo'").classes("w-full mt-3")
+
             def save():
                 nombre = (f_nombre.value or "").strip()
+                grupo = str(f_grupo.value or "").strip()
                 if not nombre:
                     ui.notify("El nombre es requerido.", type="warning")
                     return
                 try:
                     if is_edit:
-                        actualizar_categoria(int(row_data["id"]), nombre)
+                        actualizar_categoria(int(row_data["id"]), nombre, grupo)
                         ui.notify("Categoría actualizada.", type="positive")
                     else:
-                        agregar_categoria(nombre)
+                        agregar_categoria(nombre, grupo)
                         ui.notify(f"Categoría '{nombre}' agregada.", type="positive")
                 except Exception as exc:
                     ui.notify(f"No se pudo guardar: {exc}", type="negative")
@@ -160,6 +175,12 @@ def render_catalogos(on_data_changed: Callable[[], None], dark: bool = False):
                                 f"{esc(cname)}</span>",
                                 sanitize=False,
                             )
+                            cgrupo = str(row.get("grupo") or "").strip()
+                            if cgrupo:
+                                ui.html(
+                                    f'<span class="lm-pill lm-pill-neutral text-[11px]">{esc(cgrupo)}</span>',
+                                    sanitize=False,
+                                )
                             if not activo:
                                 ui.html('<span class="lm-pill lm-pill-neutral">Archivada</span>', sanitize=False)
 
@@ -168,7 +189,7 @@ def render_catalogos(on_data_changed: Callable[[], None], dark: bool = False):
                                 icon="edit",
                                 on_click=lambda d=rdict: open_cat_dialog(d),
                             ).props('flat round dense size=sm color=primary aria-label="Editar categoría"').tooltip(
-                                "Renombrar"
+                                "Editar nombre y grupo"
                             )
 
                             def make_cat_toggle(cat_id=cid, cat_name=cname, cur=activo):

@@ -373,3 +373,108 @@ def grafica_ahorros_donut(ahorros: pd.DataFrame, dark: bool = False) -> dict | N
     ]
     fig.update_layout(**layout)
     return _to_nicegui_figure(fig)
+
+
+# ── Tecnología & IA ───────────────────────────────────────────────────────────
+
+def _tech_categorias_ordenadas(categorias) -> list[str]:
+    """Standard tech categories in their fixed order, then any custom ones alphabetically."""
+    from tecnologia import TECH_CATEGORIAS
+
+    presentes = set(categorias)
+    return [c for c in TECH_CATEGORIAS if c in presentes] + sorted(presentes - set(TECH_CATEGORIAS))
+
+
+def grafica_tech_mensual(df_tech: pd.DataFrame, meses: list[str], dark: bool = False) -> dict | None:
+    """Stacked monthly spend per tech category, with the month total labeled above each bar.
+
+    `df_tech` comes from data.gastos_tech(); `meses` is the full list of YYYY-MM periods to
+    show (months with no spend still appear as an empty slot so gaps are visible).
+    """
+    from tecnologia import color_categoria_tech
+
+    sub = df_tech[df_tech["mes_año"].isin(meses)]
+    if sub.empty:
+        return None
+    t = get_theme(dark)
+    pivot = (
+        sub.groupby(["mes_año", "categoria"])["gasto"].sum().unstack(fill_value=0.0).reindex(meses, fill_value=0.0)
+    )
+    fig = go.Figure()
+    for cat in _tech_categorias_ordenadas(pivot.columns):
+        fig.add_trace(
+            go.Bar(
+                x=pivot.index,
+                y=pivot[cat],
+                name=cat,
+                marker_color=color_categoria_tech(cat, dark),
+                # 2px surface-colored outline = visual gap between stacked segments
+                marker_line=dict(width=2, color=t["surface"]),
+                hovertemplate="<b>%{x}</b> · " + cat + "<br>$%{y:,.2f}<extra></extra>",
+            )
+        )
+    totals = pivot.sum(axis=1)
+    for mes, total in totals.items():
+        if total > 0:
+            fig.add_annotation(
+                x=mes, y=total, text=f"${total:,.0f}", yanchor="bottom", showarrow=False, yshift=2,
+                font=dict(family="Inconsolata, monospace", size=11, color=t["text"]),
+            )
+    layout = get_chart_layout(dark)
+    layout["xaxis"] = dict(**layout["xaxis"], type="category")
+    layout["yaxis"] = dict(**layout["yaxis"], tickprefix="$", rangemode="tozero")
+    layout["legend"] = dict(
+        orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0,
+        bgcolor="rgba(0,0,0,0)", font=dict(size=11, color=t["muted"]), title_text="",
+        traceorder="normal",  # same order as the fixed category palette
+    )
+    layout["margin"] = dict(l=12, r=16, t=40, b=16)
+    fig.update_layout(**layout, barmode="stack", bargap=0.35, barcornerradius=4)
+    return _to_nicegui_figure(fig)
+
+
+def grafica_tech_proveedores(df_tech: pd.DataFrame, dark: bool = False, top_n: int = 12) -> dict | None:
+    """Horizontal bars: spend per provider in the period, colored by tech category."""
+    from tecnologia import color_categoria_tech
+
+    if df_tech.empty:
+        return None
+    t = get_theme(dark)
+    por_prov = df_tech.groupby(["proveedor", "categoria"])["gasto"].sum().reset_index()
+    totales = por_prov.groupby("proveedor")["gasto"].sum().sort_values(ascending=False)
+    if len(totales) > top_n:
+        # Long tail folds into a single "Otros" bar instead of inventing more colors.
+        keep = set(totales.index[: top_n - 1])
+        por_prov.loc[~por_prov["proveedor"].isin(keep), "proveedor"] = "Otros"
+        por_prov = por_prov.groupby(["proveedor", "categoria"])["gasto"].sum().reset_index()
+        totales = por_prov.groupby("proveedor")["gasto"].sum().sort_values(ascending=False)
+    orden = totales.index.tolist()[::-1]  # Plotly draws bottom→top: largest on top
+
+    fig = go.Figure()
+    for cat in _tech_categorias_ordenadas(por_prov["categoria"].unique()):
+        d = por_prov[por_prov["categoria"] == cat]
+        fig.add_trace(
+            go.Bar(
+                x=d["gasto"], y=d["proveedor"], name=cat, orientation="h",
+                marker_color=color_categoria_tech(cat, dark),
+                marker_line=dict(width=2, color=t["surface"]),
+                hovertemplate="<b>%{y}</b> · " + cat + "<br>$%{x:,.2f}<extra></extra>",
+            )
+        )
+    for prov, total in totales.items():
+        fig.add_annotation(
+            x=total, y=prov, text=f"${total:,.0f}", xanchor="left", showarrow=False, xshift=6,
+            font=dict(family="Inconsolata, monospace", size=12, color=t["text"]),
+        )
+    layout = get_chart_layout(dark)
+    layout["yaxis"] = dict(**layout["yaxis"], categoryorder="array", categoryarray=orden)
+    layout["xaxis"] = dict(**layout["xaxis"], tickprefix="$")
+    layout["legend"] = dict(
+        orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0,
+        bgcolor="rgba(0,0,0,0)", font=dict(size=11, color=t["muted"]), title_text="",
+        traceorder="normal",  # same order as the fixed category palette
+    )
+    layout["margin"] = dict(l=12, r=64, t=40, b=16)
+    fig.update_layout(**layout, barmode="stack", bargap=0.3, barcornerradius=4)
+    return _to_nicegui_figure(fig)
+
