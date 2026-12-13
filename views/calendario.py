@@ -141,6 +141,20 @@ def render_calendario(
         # ── Calendar Grid Card ───────────────────────────────────────────────
         weeks = calendar.Calendar(firstweekday=0).monthdayscalendar(y, m)
         hoy_str = hoy.isoformat()
+        day_cells: dict[str, ui.element] = {}
+        _SELECTED_STYLE = "background: var(--lm-teal-soft); border: 2px solid var(--lm-teal);"
+        _DEFAULT_STYLE = "background: var(--lm-surface-subtle); border: 1px solid var(--lm-border);"
+
+        def select_day(ds: str):
+            prev = cal_state["selected_day"]
+            if prev == ds:
+                return
+            cal_state["selected_day"] = ds
+            if prev in day_cells:
+                day_cells[prev].style(_DEFAULT_STYLE)
+            if ds in day_cells:
+                day_cells[ds].style(_SELECTED_STYLE)
+            render_day_detail.refresh()
 
         with ui.element("div").classes("lm-card w-full p-4 overflow-x-auto"):
             with ui.element("div").classes("min-w-[640px] w-full"):
@@ -168,19 +182,16 @@ def render_calendario(
                             exp = exp_by_day.get(dstr, 0.0)
                             bills = cuotas_by_day.get(dstr, [])
 
-                            border_col = "var(--lm-teal)" if is_selected else "var(--lm-border)"
-                            bg_col = "var(--lm-teal-soft)" if is_selected else "var(--lm-surface-subtle)"
-                            border_w = "2px" if is_selected else "1px"
-
-                            def select_day(ds=dstr):
-                                cal_state["selected_day"] = ds
-                                render_body.refresh()
-
-                            with ui.element("div").classes(
-                                "h-24 rounded-xl p-2 flex flex-col justify-between cursor-pointer transition-all"
-                            ).style(
-                                f"background: {bg_col}; border: {border_w} solid {border_col};"
-                            ).on("click", select_day):
+                            cell = (
+                                ui.element("div")
+                                .classes(
+                                    "h-24 rounded-xl p-2 flex flex-col justify-between cursor-pointer transition-all"
+                                )
+                                .style(_SELECTED_STYLE if is_selected else _DEFAULT_STYLE)
+                                .on("click", lambda ds=dstr: select_day(ds))
+                            )
+                            day_cells[dstr] = cell
+                            with cell:
                                 with ui.row().classes("w-full items-center justify-between no-wrap"):
                                     day_badge = (
                                         "w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold"
@@ -212,80 +223,84 @@ def render_calendario(
                                             "lm-mono text-[11px] font-bold leading-tight"
                                         ).style("color: var(--lm-expense);")
 
-        # ── Selected Day Detail Panel ────────────────────────────────────────
-        sel_day = cal_state["selected_day"]
-        day_txs = tx_by_day.get(sel_day, [])
-        day_bills = cuotas_by_day.get(sel_day, [])
+        # ── Selected Day Detail Panel (refreshes independently of the grid) ──
+        @ui.refreshable
+        def render_day_detail():
+            sel_day = cal_state["selected_day"]
+            day_txs = tx_by_day.get(sel_day, [])
+            day_bills = cuotas_by_day.get(sel_day, [])
 
-        with ui.element("div").classes("lm-card w-full mt-5 overflow-hidden"):
-            with ui.row().classes("w-full items-center justify-between px-5 py-3.5 flex-wrap gap-2").style(
-                "border-bottom: 1px solid var(--lm-border);"
-            ):
-                with ui.row().classes("items-center gap-2"):
-                    ui.icon("today", size="19px").style("color: var(--lm-teal);")
-                    ui.label(f"Detalle del {sel_day}").classes("text-sm font-bold lm-mono")
-                    ui.html(
-                        f'<span class="lm-pill lm-pill-teal">{len(day_txs)} mov.</span>',
-                        sanitize=False,
-                    )
-                    if day_bills:
+            with ui.element("div").classes("lm-card w-full mt-5 overflow-hidden"):
+                with ui.row().classes("w-full items-center justify-between px-5 py-3.5 flex-wrap gap-2").style(
+                    "border-bottom: 1px solid var(--lm-border);"
+                ):
+                    with ui.row().classes("items-center gap-2"):
+                        ui.icon("today", size="19px").style("color: var(--lm-teal);")
+                        ui.label(f"Detalle del {sel_day}").classes("text-sm font-bold lm-mono")
                         ui.html(
-                            f'<span class="lm-pill lm-pill-gold">{len(day_bills)} programado(s)</span>',
+                            f'<span class="lm-pill lm-pill-teal">{len(day_txs)} mov.</span>',
                             sanitize=False,
                         )
-                ui.button(
-                    "Agregar en este día",
-                    icon="add",
-                    on_click=lambda ds=sel_day: open_transaction_dialog(
-                        tx_dialog, on_data_changed, None, default_date=ds
-                    ),
-                ).props("outline dense no-caps color=primary").classes(
-                    "rounded-lg px-3 text-xs font-semibold"
-                )
-
-            if not day_txs and not day_bills:
-                with ui.row().classes("w-full items-center justify-center py-8"):
-                    ui.label("Sin movimientos ni pagos programados en esta fecha.").classes("text-xs").style(
-                        "color: var(--lm-muted);"
+                        if day_bills:
+                            ui.html(
+                                f'<span class="lm-pill lm-pill-gold">{len(day_bills)} programado(s)</span>',
+                                sanitize=False,
+                            )
+                    ui.button(
+                        "Agregar en este día",
+                        icon="add",
+                        on_click=lambda ds=sel_day: open_transaction_dialog(
+                            tx_dialog, on_data_changed, None, default_date=ds
+                        ),
+                    ).props("outline dense no-caps color=primary").classes(
+                        "rounded-lg px-3 text-xs font-semibold"
                     )
-            else:
-                with ui.column().classes("w-full gap-0"):
-                    for bill in day_bills:
-                        with ui.row().classes(
-                            "w-full items-center justify-between px-5 py-3 gap-3 flex-wrap"
-                        ).style("border-bottom: 1px solid var(--lm-border); background: var(--lm-gold-soft);"):
-                            with ui.row().classes("items-center gap-2.5"):
-                                ui.icon("event_repeat", size="18px").style("color: #B47800;")
-                                ui.label(str(bill["plan_nombre"])).classes("text-sm font-bold")
-                                ui.html(
-                                    '<span class="lm-pill lm-pill-gold">Pago programado</span>',
-                                    sanitize=False,
-                                )
-                            ui.label(format_currency(float(bill["monto_cuota"]))).classes(
-                                "lm-mono text-sm font-bold"
-                            )
 
-                    for idx_t, tx in enumerate(day_txs):
-                        mval = float(tx["monto"])
-                        cname = str(tx["categoria"]) if pd.notna(tx.get("categoria")) and tx.get("categoria") else "Sin categoría"
-                        b_style = (
-                            "border-bottom: 1px solid var(--lm-border);" if idx_t < len(day_txs) - 1 else ""
+                if not day_txs and not day_bills:
+                    with ui.row().classes("w-full items-center justify-center py-8"):
+                        ui.label("Sin movimientos ni pagos programados en esta fecha.").classes("text-xs").style(
+                            "color: var(--lm-muted);"
                         )
-                        with ui.row().classes(
-                            "w-full items-center justify-between px-5 py-3 gap-3 flex-wrap"
-                        ).style(b_style):
-                            with ui.row().classes("items-center gap-2.5"):
-                                ui.label(str(tx.get("descripcion") or "—")).classes("text-sm font-medium")
-                                ui.html(
-                                    f'<span class="lm-pill" style="{category_badge_style(cname, dark=dark)}">'
-                                    f"{esc(cname)}</span>",
-                                    sanitize=False,
+                else:
+                    with ui.column().classes("w-full gap-0"):
+                        for bill in day_bills:
+                            with ui.row().classes(
+                                "w-full items-center justify-between px-5 py-3 gap-3 flex-wrap"
+                            ).style("border-bottom: 1px solid var(--lm-border); background: var(--lm-gold-soft);"):
+                                with ui.row().classes("items-center gap-2.5"):
+                                    ui.icon("event_repeat", size="18px").style("color: #B47800;")
+                                    ui.label(str(bill["plan_nombre"])).classes("text-sm font-bold")
+                                    ui.html(
+                                        '<span class="lm-pill lm-pill-gold">Pago programado</span>',
+                                        sanitize=False,
+                                    )
+                                ui.label(format_currency(float(bill["monto_cuota"]))).classes(
+                                    "lm-mono text-sm font-bold"
                                 )
-                                ui.label(str(tx.get("metodo_pago") or "—")).classes("text-xs").style(
-                                    "color: var(--lm-muted);"
-                                )
-                            ui.label(format_currency(mval, signed=True)).classes("lm-mono text-sm font-bold").style(
-                                "color: var(--lm-income);" if mval >= 0 else "color: var(--lm-expense);"
+
+                        for idx_t, tx in enumerate(day_txs):
+                            mval = float(tx["monto"])
+                            cname = str(tx["categoria"]) if pd.notna(tx.get("categoria")) and tx.get("categoria") else "Sin categoría"
+                            b_style = (
+                                "border-bottom: 1px solid var(--lm-border);" if idx_t < len(day_txs) - 1 else ""
                             )
+                            with ui.row().classes(
+                                "w-full items-center justify-between px-5 py-3 gap-3 flex-wrap"
+                            ).style(b_style):
+                                with ui.row().classes("items-center gap-2.5"):
+                                    ui.label(str(tx.get("descripcion") or "—")).classes("text-sm font-medium")
+                                    ui.html(
+                                        f'<span class="lm-pill" style="{category_badge_style(cname, dark=dark)}">'
+                                        f"{esc(cname)}</span>",
+                                        sanitize=False,
+                                    )
+                                    ui.label(str(tx.get("metodo_pago") or "—")).classes("text-xs").style(
+                                        "color: var(--lm-muted);"
+                                    )
+                                ui.label(format_currency(mval, signed=True)).classes("lm-mono text-sm font-bold").style(
+                                    "color: var(--lm-income);" if mval >= 0 else "color: var(--lm-expense);"
+                                )
+
+        render_day_detail()
 
     render_body()

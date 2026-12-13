@@ -112,6 +112,10 @@ def dashboard_page():
         "tipo": "Todos",
         "df_todas": None,
         "ahorros": None,
+        "all_periodos": [],
+        "all_years": [],
+        "quien_opciones": ["Todos"],
+        "filtered_cache": (None, None),
         "due_cuotas": 0,
         "por_revisar": 0,
         "last_mtime": 0.0,
@@ -128,21 +132,23 @@ def dashboard_page():
         state["last_mtime"] = mtime
         state["df_todas"] = df_todas
         state["ahorros"] = ahorros
+        state["filtered_cache"] = (None, None)
         state["due_cuotas"] = contar_cuotas_mes_o_vencidas(cuotas)
         state["por_revisar"] = contar_por_revisar(df_todas)
 
         all_periodos = sorted(df_todas["mes_año"].dropna().unique(), reverse=True)
         years = sorted({p[:4] for p in all_periodos}, reverse=True)
+        quien_list = sorted(df_todas["quien"].dropna().unique().tolist())
+        state["all_periodos"] = all_periodos
+        state["all_years"] = years
+        state["quien_opciones"] = ["Todos"] + quien_list
 
         if reset_default_period or (not state["years"] and not state["periodos"] and all_periodos):
             now = datetime.now()
             current_year = now.strftime("%Y")
             current_month = now.strftime("%Y-%m")
             default_years = [current_year] if current_year in years else (years[:1] if years else [])
-            periodos_by_year = sorted(
-                [p for p in all_periodos if (not default_years or p[:4] in default_years)],
-                reverse=True,
-            )
+            periodos_by_year = [p for p in all_periodos if (not default_years or p[:4] in default_years)]
             default_periodos = (
                 [current_month]
                 if current_month in periodos_by_year
@@ -152,32 +158,39 @@ def dashboard_page():
             state["periodos"] = default_periodos
 
         # Keep selected Persona valid if data changed
-        quien_valid = {"Todos"} | set(df_todas["quien"].dropna().unique().tolist())
-        if state["quien"] not in quien_valid:
+        if state["quien"] not in state["quien_opciones"]:
             state["quien"] = "Todos"
 
     reload_data(reset_default_period=True)
 
     def get_filtered_df():
-        return aplicar_filtros(
+        key = (state["last_mtime"], tuple(state["periodos"]), state["quien"], state["tipo"])
+        cached_key, cached_df = state["filtered_cache"]
+        if cached_key == key and cached_df is not None:
+            return cached_df
+        df_filtered = aplicar_filtros(
             state["df_todas"],
             state["periodos"],
             state["quien"],
             state["tipo"],
         )
+        state["filtered_cache"] = (key, df_filtered)
+        return df_filtered
 
     quick_tx_dialog = ui.dialog()
-    drawer = None  # assigned below when left_drawer is created
 
     def navigate_to(tab_key: str):
         if tab_key not in NAV_META:
             return
         if state["tab"] != tab_key:
+            prev_filtered = state["tab"] in FILTERED_TABS
+            next_filtered = tab_key in FILTERED_TABS
             state["tab"] = tab_key
             app.storage.user["active_tab"] = tab_key
             render_nav.refresh()
             render_header_meta.refresh()
-            render_filter_bar.refresh()
+            if prev_filtered != next_filtered:
+                render_filter_bar.refresh()
             render_content.refresh()
         # Auto-close drawer on narrow/mobile viewports
         ui.run_javascript(
@@ -221,7 +234,6 @@ def dashboard_page():
     @ui.refreshable
     def render_header_meta():
         label, _, desc = NAV_META[state["tab"]]
-        df_filtered = get_filtered_df()
         with ui.row().classes("flex-1 items-center justify-between gap-3 flex-wrap"):
             with ui.column().classes("gap-0"):
                 ui.label(label).classes("text-lg font-extrabold tracking-tight leading-tight")
@@ -229,6 +241,7 @@ def dashboard_page():
 
             with ui.row().classes("items-center gap-2.5"):
                 if state["tab"] in FILTERED_TABS:
+                    df_filtered = get_filtered_df()
                     n_periodos = len(state["periodos"])
                     periodos_txt = (
                         state["periodos"][0]
@@ -254,14 +267,10 @@ def dashboard_page():
         if state["tab"] not in FILTERED_TABS:
             return
 
-        df_todas = state["df_todas"]
-        all_periodos = sorted(df_todas["mes_año"].dropna().unique(), reverse=True)
-        years = sorted({p[:4] for p in all_periodos}, reverse=True)
-        periodos_filtrados = sorted(
-            [p for p in all_periodos if (not state["years"] or p[:4] in state["years"])],
-            reverse=True,
-        )
-        quien_opciones = ["Todos"] + sorted(df_todas["quien"].dropna().unique().tolist())
+        all_periodos = state["all_periodos"]
+        years = state["all_years"]
+        periodos_filtrados = [p for p in all_periodos if (not state["years"] or p[:4] in state["years"])]
+        quien_opciones = state["quien_opciones"]
 
         valid_selected_periodos = [p for p in state["periodos"] if p in periodos_filtrados]
         if state["periodos"] and not valid_selected_periodos and periodos_filtrados:

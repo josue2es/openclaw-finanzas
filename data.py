@@ -147,14 +147,28 @@ def _db_read():
         conn.close()
 
 
+_INITIALIZED_DBS: set[tuple[str, int, int]] = set()
+
+
+def _db_identity() -> tuple[str, int, int] | None:
+    try:
+        st = os.stat(DB_PATH)
+        return (str(DB_PATH), st.st_dev, st.st_ino)
+    except OSError:
+        return None
+
+
 def init_planes_tables():
     """Create app tables if they don't exist, and run idempotent one-time migrations.
 
-    Called on every app start (cheap: SQLite no-ops the CREATE IF NOT EXISTS).
+    Called on every app start (cheap: skipped once applied for the current DB file).
     Migrations use a try/except instead of IF NOT EXISTS because ALTER TABLE and
     DROP COLUMN have no conditional syntax in SQLite — the OperationalError signals
     that the migration was already applied in a prior run, so we silently skip it.
     """
+    ident = _db_identity()
+    if ident is not None and ident in _INITIALIZED_DBS:
+        return
     conn = _connect()
     try:
         try:
@@ -226,6 +240,9 @@ def init_planes_tables():
             pass  # already applied
     finally:
         conn.close()
+    ident = _db_identity()
+    if ident is not None:
+        _INITIALIZED_DBS.add(ident)
 
 
 def _seed_categorias_tech(conn: sqlite3.Connection):
