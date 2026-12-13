@@ -45,6 +45,19 @@ CARD_MAP = {
     "5641": {"tipo_abono_id": 13, "banco": "Credisiman"},
 }
 
+# Alias de métodos de pago en Google Pay / Google Play (nicknames → últimos 4 dígitos)
+PAYMENT_METHOD_ALIASES = {
+    "cuscablack": "8831",
+    "cuscasignature": "8831",
+    "cuscatlansignature": "8831",
+    "cuscaplatinum": "7920",
+    "bacblack": "5768",
+    "bacsuper": "8927",
+    "agricolablack": "1721",
+    "promericaplatinum": "1635",
+    "credisiman": "5641",
+}
+
 # Remitentes de notificaciones bancarias de compra
 BANK_SENDERS = {
     "notificacionesbancoagricola": "agricola",
@@ -456,6 +469,118 @@ def parse_paypal_income(body: str) -> dict:
     return info
 
 
+def resolve_payment_method(raw: str) -> str:
+    """Resuelve un método de pago de Google Play/Payments a últimos 4 dígitos de tarjeta."""
+    if not raw:
+        return ""
+    m = re.search(r"(?:Mastercard|Visa|Amex|American Express|Discover)[-\s•*·]+(\d{4})\b", raw, re.IGNORECASE)
+    if m:
+        return m.group(1)
+    m = re.search(r"[•*·]{2,}\s*(\d{4})\b", raw)
+    if m:
+        return m.group(1)
+    norm = normalize_sender(raw)
+    if norm in PAYMENT_METHOD_ALIASES:
+        return PAYMENT_METHOD_ALIASES[norm]
+    for alias, digits in PAYMENT_METHOD_ALIASES.items():
+        if alias in norm:
+            return digits
+    return ""
+
+
+def parse_en_date(fecha_raw: str):
+    """Parsea fechas en inglés tipo 'Dec 9, 2026' o 'December 9, 2026' a YYYY-MM-DD."""
+    fecha_raw = (fecha_raw or "").strip()
+    for fmt in ("%b %d, %Y", "%B %d, %Y"):
+        try:
+            return datetime.strptime(fecha_raw, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return None
+
+
+def parse_google_play(body: str) -> dict:
+    """'Your Google Play Order Receipt from ...' (Google Play Store / Google One / AI Pro).
+
+    Cuscatlán no envía alertas bancarias para cargos de Google Play en Cusca Black
+    (Mastercard 8831), así que el recibo de Google Play es la fuente de verdad para
+    esos pagos. Cuando sí existe alerta bancaria (Promerica/Agrícola), se cruza y
+    deduplica sin insertar doble.
+    """
+    info = {"banco": "google_play", "source": "google_play"}
+    m = re.search(r"Total:\s*\$\s*([\d,.]+)", body)
+    if m:
+        monto = float(m.group(1).replace(",", ""))
+        info["monto"] = monto
+        if monto <= 0.0:
+            info["es_gratis"] = True
+            return info
+
+    m = re.search(r"Order date:\s*([A-Za-z]{3,9}\s+\d{1,2},\s*\d{4})", body)
+    if m:
+        parsed = parse_en_date(m.group(1))
+        if parsed:
+            info["fecha_hora"] = parsed
+
+    m = re.search(r"Order number:\s*(\S+)", body)
+    if m:
+        info["order_id"] = m.group(1)
+
+    m = re.search(r"Item\s+Price\s+(.+?)\s+\$[\d,.]+", body)
+    if m:
+        item = re.sub(r"\s*\(by [^)]+\)\s*$", "", m.group(1).strip()).strip()
+        info["item"] = item
+        info["comercio"] = f"Google Play — {item}"
+    else:
+        info["comercio"] = "Google Play"
+
+    m = re.search(
+        r"Payment method:\s*(.+?)\s+(?:By subscribing|Questions\?|Manage your|Google Play|Keep this|$)",
+        body,
+    )
+    if m:
+        pm_raw = m.group(1).strip()
+        info["payment_method_raw"] = pm_raw
+        tarjeta = resolve_payment_method(pm_raw)
+        if tarjeta:
+            info["tarjeta"] = tarjeta
+
+    return info
+
+
+def parse_google_payments(body: str) -> dict:
+    """'Google Cloud Platform & APIs: We've received your payment...' (payments-noreply@google.com)."""
+    info = {"banco": "google_payments", "source": "google_payments"}
+    m = re.search(r"Your payment of\s*\$\s*([\d,.]+)", body, re.IGNORECASE)
+    if m:
+        monto = float(m.group(1).replace(",", ""))
+        info["monto"] = monto
+        if monto <= 0.0:
+            info["es_gratis"] = True
+            return info
+
+    m = re.search(r"on\s+((?:Visa|Mastercard|Amex|American Express)[^)]{0,30}\d{4})", body, re.IGNORECASE)
+    if m:
+        tarjeta = resolve_payment_method(m.group(1))
+        if tarjeta:
+            info["tarjeta"] = tarjeta
+
+    m = re.search(
+        r"was applied to\s+(.+?)\s+on\s+([A-Za-z]{3,9}\s+\d{1,2},\s*\d{4})",
+        body,
+        re.IGNORECASE,
+    )
+    if m:
+        info["comercio"] = m.group(1).strip()
+        parsed = parse_en_date(m.group(2))
+        if parsed:
+            info["fecha_hora"] = parsed
+    else:
+        info["comercio"] = "Google Cloud Platform & APIs"
+
+    return info
+
+
 # ─── DTE JSON parser ──────────────────────────────────────────────────────────
 
 def parse_dte_json(filepath: str) -> dict:
@@ -701,7 +826,8 @@ def categorize(comercio: str, items_desc: str = "") -> int:
         return 5  # Medicina/Salud (seguro médico)
     if any(k in text for k in ["texaco", "gasolina", "estacion"]):
         return 8  # Transporte
-    if any(k in text for k in ["xsolla", "mtg", "arena", "netflix", "disney", "hbo",
+    if any(k in text for k in ["xsolla", "mtg", "arena", "magic", "gems", "slay the spire",
+                                "nintendo", "steam", "netflix", "disney", "hbo",
                                 "spotify", "lifemiles"]):
         return 2  # Entretenimiento
     if any(k in text for k in ["claro", "tigo", "telecom", "movistar", "digicel",
@@ -808,6 +934,39 @@ def insert_transaction(conn, fecha, monto, clasificacion, descripcion, quien,
         (fecha, monto, clasificacion, descripcion, quien, categoria_id, tipo_abono_id),
     )
     return True
+
+
+def google_tx_already_in_db(conn, fecha: str, monto_abs: float, tipo_abono_id: int,
+                            descripcion: str, occurrence: int = 1) -> bool:
+    """Evita duplicar un recibo de Google Play / Google Payments cuando el cargo ya
+    entró antes vía alerta bancaria (ej. 'GOOGLE *Magic The Gath' en Promerica/Agrícola)
+    o en un run previo.
+
+    Compara fecha ±1 día, mismo monto, misma tarjeta (si se conoce) y pista Google/item.
+    """
+    monto_abs = round(abs(monto_abs), 2)
+    desc_prefix = descripcion[:25].lower()
+    if tipo_abono_id and tipo_abono_id > 1:
+        cnt = conn.execute(
+            "SELECT COUNT(*) FROM transacciones "
+            "WHERE fecha BETWEEN date(?, '-1 day') AND date(?, '+1 day') "
+            "AND ABS(ABS(monto) - ?) < 0.01 "
+            "AND tipo_abono_id = ? "
+            "AND clasificacion IN ('Gasto', 'Gasto Recurrente') "
+            "AND (LOWER(descripcion) LIKE '%google%' OR LOWER(descripcion) LIKE '%play%' "
+            "     OR LOWER(SUBSTR(descripcion, 1, 25)) = ?)",
+            (fecha, fecha, monto_abs, tipo_abono_id, desc_prefix),
+        ).fetchone()[0]
+    else:
+        cnt = conn.execute(
+            "SELECT COUNT(*) FROM transacciones "
+            "WHERE fecha BETWEEN date(?, '-1 day') AND date(?, '+1 day') "
+            "AND ABS(ABS(monto) - ?) < 0.01 "
+            "AND clasificacion IN ('Gasto', 'Gasto Recurrente') "
+            "AND (LOWER(descripcion) LIKE '%google%' OR LOWER(SUBSTR(descripcion, 1, 25)) = ?)",
+            (fecha, fecha, monto_abs, desc_prefix),
+        ).fetchone()[0]
+    return cnt >= occurrence
 
 
 def fetch_recent_emails(cutoff, page_size: int = 100, max_pages: int = 80) -> dict:
@@ -938,6 +1097,7 @@ def run(days_back: int = DAYS_BACK_DEFAULT, dry_run: bool = False,
     abono_emails = []
     service_emails = []   # (kind, email): pago_servicio / retiro / payway
     income_emails = []    # ingresos reales (PayPal)
+    google_emails = []    # (kind, email): google_play / google_payments
     other_emails = []
     unrecognized = []  # red de seguridad: posibles transacciones en formato desconocido
 
@@ -984,6 +1144,16 @@ def run(days_back: int = DAYS_BACK_DEFAULT, dry_run: bool = False,
         is_retiro = "retiro sin tarjeta efectuado" in subject_lower and "promericaotp" in from_norm
         is_payway = "payway" in from_norm and ("transacción" in subject_lower or "transaccion" in subject_lower)
         is_paypal_income = "paypal" in from_norm and "ha recibido un pago" in subject_lower
+        # Recibos de Google Play (apps, juegos, Google AI Pro / Google One) y Google Payments (GCP/APIs)
+        is_google_play = "googleplay" in from_norm and (
+            "order receipt" in subject_lower or "recibo de pedido" in subject_lower
+        )
+        is_google_play_refund = "googleplay" in from_norm and (
+            "refund" in subject_lower and "approved" in subject_lower
+        )
+        is_google_payment = ("googlepayments" in from_norm or "paymentsnoreply" in from_norm) and (
+            "payment" in subject_lower and "received" in subject_lower
+        )
         # Abono a cuenta propia: puede ser movimiento entre cuentas propias → NO auto-insertar
         is_abono_recibido = "abono recibido" in subject_lower and "promericaotp" in from_norm
 
@@ -997,6 +1167,14 @@ def run(days_back: int = DAYS_BACK_DEFAULT, dry_run: bool = False,
             service_emails.append(("payway", e))
         elif is_paypal_income:
             income_emails.append(e)
+        elif is_google_play:
+            google_emails.append(("google_play", e))
+        elif is_google_payment:
+            google_emails.append(("google_payments", e))
+        elif is_google_play_refund:
+            report["detalle"].append(
+                f"INFO GOOGLE-PLAY-REFUND id={e['id']} {e['parsed_date'].date()} | {e['subject'][:70]} (reembolso aprobado — verificar si el cargo original estaba registrado)"
+            )
         elif is_abono_recibido:
             try:
                 body = read_email(e["id"], e.get("folder", "INBOX"))
@@ -1089,6 +1267,29 @@ def run(days_back: int = DAYS_BACK_DEFAULT, dry_run: bool = False,
         except Exception as ex:
             report["errores"].append(f"Error leyendo income email {e['id']}: {ex}")
 
+    # ── 3d. Procesar recibos Google Play / Google Payments (GCP & APIs) ──
+    GOOGLE_PARSERS = {
+        "google_play": parse_google_play,
+        "google_payments": parse_google_payments,
+    }
+    google_txs = []
+    for kind, e in google_emails:
+        try:
+            body = read_email(e["id"], e.get("folder", "INBOX"))
+            info = GOOGLE_PARSERS[kind](body)
+            if info.get("es_gratis"):
+                continue  # trials / actualizaciones $0.00
+            if info.get("monto"):
+                info["email_id"] = e["id"]
+                info["email_fecha"] = e["parsed_date"].date().isoformat()
+                google_txs.append(info)
+            else:
+                report["detalle"].append(
+                    f"REVISAR-PARSE id={e['id']} | {e['from'][:45]} | {e['subject'][:60]} ({kind} sin monto parseable)"
+                )
+        except Exception as ex:
+            report["errores"].append(f"Error leyendo {kind} email {e['id']}: {ex}")
+
     # ── 4. Procesar facturas DTE ──
     dtes = []
     for e in factura_emails:
@@ -1170,10 +1371,12 @@ def run(days_back: int = DAYS_BACK_DEFAULT, dry_run: bool = False,
     conn = sqlite3.connect(DB_PATH)
     load_tech_categories(conn)
     used_dtes = set()
+    used_google = set()
 
     try:
         if dry_run:
             report["bank_txs"] = len(bank_txs)
+            report["google_txs"] = len(google_txs)
             report["dtes"] = len(dtes)
             report["abonos"] = len(abonos)
             for btx in bank_txs:
@@ -1181,6 +1384,12 @@ def run(days_back: int = DAYS_BACK_DEFAULT, dry_run: bool = False,
                 comercio = clean_comercio(btx.get("comercio", ""))
                 report["detalle"].append(
                     f"COMPRA {bdate} ${btx['monto']:.2f} {btx['banco']} *{btx.get('tarjeta','?')} → {comercio[:50]}"
+                )
+            for gtx in google_txs:
+                gdate = parse_bank_date(gtx.get("fecha_hora", "")) or gtx.get("email_fecha", "?")
+                tag = "GOOGLE-PLAY" if gtx.get("source") == "google_play" else "GOOGLE-PAY"
+                report["detalle"].append(
+                    f"{tag} {gdate} ${gtx['monto']:.2f} *{gtx.get('tarjeta','?')} → {gtx.get('comercio','?')[:55]}"
                 )
             for itx in income_txs:
                 report["detalle"].append(
@@ -1196,7 +1405,7 @@ def run(days_back: int = DAYS_BACK_DEFAULT, dry_run: bool = False,
                 )
             return report
 
-        # ── 7. Insertar compras (matched + bank-only + DTE-only) ──
+        # ── 7. Insertar compras (matched + bank-only + google-only + DTE-only) ──
         occ_counter = {}
         for btx in bank_txs:
             bdate = parse_bank_date(btx.get("fecha_hora", "")) or btx.get("email_fecha")
@@ -1222,11 +1431,37 @@ def run(days_back: int = DAYS_BACK_DEFAULT, dry_run: bool = False,
                     except Exception:
                         pass
 
+            # Buscar match con recibo Google Play / Google Payments (evita duplicados y enriquece desc)
+            google_match = None
+            bcomercio_lower = (btx.get("comercio") or "").lower()
+            for gtx in google_txs:
+                if gtx["email_id"] in used_google:
+                    continue
+                gmonto = round(gtx["monto"], 2)
+                if abs(bmonto - gmonto) <= 0.10:
+                    gdate = parse_bank_date(gtx.get("fecha_hora", "")) or gtx.get("email_fecha")
+                    if not gdate:
+                        continue
+                    try:
+                        g_dt = datetime.strptime(gdate, "%Y-%m-%d")
+                        b_dt = datetime.strptime(bdate, "%Y-%m-%d")
+                        same_card = btx.get("tarjeta") and gtx.get("tarjeta") and btx["tarjeta"] == gtx["tarjeta"]
+                        is_google_bank = "google" in bcomercio_lower
+                        if abs((g_dt - b_dt).days) <= 1 and (same_card or is_google_bank):
+                            google_match = gtx
+                            used_google.add(gtx["email_id"])
+                            break
+                    except Exception:
+                        pass
+
             card_info = CARD_MAP.get(btx.get("tarjeta", ""), {"tipo_abono_id": 1, "banco": "Efectivo"})
 
             if best_match:
                 desc = build_dte_description(best_match)
                 cat = categorize(btx.get("comercio", ""), desc)
+            elif google_match:
+                desc = google_match.get("comercio", clean_comercio(btx.get("comercio", "N/A")))[:200]
+                cat = categorize(desc, btx.get("comercio", ""))
             else:
                 desc = clean_comercio(btx.get("comercio", "N/A"))[:200]
                 cat = categorize(btx.get("comercio", ""))
@@ -1239,6 +1474,38 @@ def run(days_back: int = DAYS_BACK_DEFAULT, dry_run: bool = False,
             if inserted:
                 report["compras_insertadas"] += 1
                 report["detalle"].append(f"COMPRA {bdate} ${bmonto:.2f} {desc[:50]}")
+            else:
+                report["duplicados_omitidos"] += 1
+
+        # Recibos de Google Play / Google Payments sin alerta bancaria en este run
+        google_occ = {}
+        for gtx in google_txs:
+            if gtx["email_id"] in used_google:
+                continue
+            gdate = parse_bank_date(gtx.get("fecha_hora", "")) or gtx.get("email_fecha")
+            if not gdate:
+                report["errores"].append(f"Sin fecha para recibo Google: {gtx.get('comercio','?')[:40]}")
+                continue
+            gmonto = round(gtx["monto"], 2)
+            card_info = CARD_MAP.get(gtx.get("tarjeta", ""), {"tipo_abono_id": 1, "banco": "Efectivo"})
+            tipo_abono_id = int(card_info["tipo_abono_id"])
+            desc = (gtx.get("comercio") or "Google Play")[:200]
+            cat = categorize(desc)
+
+            gkey = (gdate, gmonto, tipo_abono_id)
+            google_occ[gkey] = google_occ.get(gkey, 0) + 1
+            if google_tx_already_in_db(conn, gdate, gmonto, tipo_abono_id, desc,
+                                       occurrence=google_occ[gkey]):
+                report["duplicados_omitidos"] += 1
+                continue
+
+            inserted = insert_transaction(conn, gdate, -gmonto, "Gasto", desc,
+                                          "Josue", cat, tipo_abono_id,
+                                          occurrence=google_occ[gkey])
+            if inserted:
+                report["compras_insertadas"] += 1
+                tag = "GOOGLE-PLAY" if gtx.get("source") == "google_play" else "GOOGLE-PAY"
+                report["detalle"].append(f"{tag} {gdate} ${gmonto:.2f} {desc[:50]}")
             else:
                 report["duplicados_omitidos"] += 1
 
