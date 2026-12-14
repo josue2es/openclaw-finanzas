@@ -14,7 +14,7 @@ from data import (
     toggle_tipo_abono_activo,
 )
 from tecnologia import TECH_GRUPO
-from ui_components import category_badge_style, esc
+from ui_components import category_pill, dialog_actions, dialog_header, esc
 
 _TIPOS_ABONO_TIPO = ["efectivo", "tarjeta", "transferencia", "otro"]
 
@@ -30,9 +30,7 @@ def render_catalogos(on_data_changed: Callable[[], None], dark: bool = False):
         is_edit = row_data is not None
         cat_dialog.clear()
         with cat_dialog, ui.card().classes("lm-dialog-card w-full max-w-sm p-6 gap-0"):
-            with ui.row().classes("w-full items-center justify-between mb-4"):
-                ui.label("Editar categoría" if is_edit else "Nueva categoría").classes("text-base font-bold")
-                ui.button(icon="close", on_click=cat_dialog.close).props("flat round dense")
+            dialog_header("Editar categoría" if is_edit else "Nueva categoría", cat_dialog.close)
 
             f_nombre = ui.input(
                 "Nombre",
@@ -73,12 +71,7 @@ def render_catalogos(on_data_changed: Callable[[], None], dark: bool = False):
                 on_data_changed()
 
             f_nombre.on("keydown.enter", lambda _: save())
-
-            with ui.row().classes("w-full justify-end gap-2 mt-5"):
-                ui.button("Cancelar", on_click=cat_dialog.close).props("flat no-caps")
-                ui.button("Guardar", icon="check", on_click=save).props("unelevated no-caps").classes(
-                    "rounded-xl px-4 font-semibold"
-                ).style(f"background-color: {BRAND_TEAL}; color: white;")
+            dialog_actions(cat_dialog.close, "Guardar", save)
 
         cat_dialog.open()
 
@@ -91,11 +84,7 @@ def render_catalogos(on_data_changed: Callable[[], None], dark: bool = False):
             tipo_opts.append(curr_tipo)
 
         with abono_dialog, ui.card().classes("lm-dialog-card w-full max-w-md p-6 gap-0"):
-            with ui.row().classes("w-full items-center justify-between mb-4"):
-                ui.label("Editar método de pago" if is_edit else "Nuevo método de pago").classes(
-                    "text-base font-bold"
-                )
-                ui.button(icon="close", on_click=abono_dialog.close).props("flat round dense")
+            dialog_header("Editar método de pago" if is_edit else "Nuevo método de pago", abono_dialog.close)
 
             f_nombre = ui.input(
                 "Nombre",
@@ -131,11 +120,7 @@ def render_catalogos(on_data_changed: Callable[[], None], dark: bool = False):
                 abono_dialog.close()
                 on_data_changed()
 
-            with ui.row().classes("w-full justify-end gap-2 mt-5"):
-                ui.button("Cancelar", on_click=abono_dialog.close).props("flat no-caps")
-                ui.button("Guardar", icon="check", on_click=save).props("unelevated no-caps").classes(
-                    "rounded-xl px-4 font-semibold"
-                ).style(f"background-color: {BRAND_TEAL}; color: white;")
+            dialog_actions(abono_dialog.close, "Guardar", save)
 
         abono_dialog.open()
 
@@ -157,9 +142,8 @@ def render_catalogos(on_data_changed: Callable[[], None], dark: bool = False):
                 )
 
             with ui.column().classes("w-full gap-0"):
-                cat_rows = list(categorias.iterrows())
-                for idx_c, (_, row) in enumerate(cat_rows):
-                    rdict = row.to_dict()
+                cat_rows = categorias.to_dict("records")
+                for idx_c, row in enumerate(cat_rows):
                     cid = int(row["id"])
                     cname = str(row["nombre"])
                     activo = bool(int(row["activo"]))
@@ -170,11 +154,7 @@ def render_catalogos(on_data_changed: Callable[[], None], dark: bool = False):
                         f"w-full items-center justify-between px-5 py-3 gap-2 {opacity_cls}"
                     ).style(b_style):
                         with ui.row().classes("items-center gap-2"):
-                            ui.html(
-                                f'<span class="lm-pill" style="{category_badge_style(cname, dark=dark)}">'
-                                f"{esc(cname)}</span>",
-                                sanitize=False,
-                            )
+                            category_pill(cname, dark=dark)
                             cgrupo = str(row.get("grupo") or "").strip()
                             if cgrupo:
                                 ui.html(
@@ -187,7 +167,7 @@ def render_catalogos(on_data_changed: Callable[[], None], dark: bool = False):
                         with ui.row().classes("items-center gap-1"):
                             ui.button(
                                 icon="edit",
-                                on_click=lambda d=rdict: open_cat_dialog(d),
+                                on_click=lambda d=row: open_cat_dialog(d),
                             ).props('flat round dense size=sm color=primary aria-label="Editar categoría"').tooltip(
                                 "Editar nombre y grupo"
                             )
@@ -227,9 +207,9 @@ def render_catalogos(on_data_changed: Callable[[], None], dark: bool = False):
                 )
 
             with ui.column().classes("w-full gap-0"):
-                ab_rows = list(tipos_abono.iterrows())
-                for idx_a, (_, row) in enumerate(ab_rows):
-                    rdict = row.to_dict()
+                ab_rows = tipos_abono.to_dict("records")
+                for idx_a, row in enumerate(ab_rows):
+                    rdict = row
                     aid = int(row["id"])
                     aname = str(row["nombre"])
                     atipo = str(row.get("tipo") or "")

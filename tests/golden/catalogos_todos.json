@@ -1,0 +1,201 @@
+{
+  "ok": true,
+  "categorias": [
+    {
+      "id": 1,
+      "nombre": "Alimentación",
+      "activo": 1,
+      "grupo": ""
+    },
+    {
+      "id": 5,
+      "nombre": "Casa",
+      "activo": 1,
+      "grupo": ""
+    },
+    {
+      "id": 21,
+      "nombre": "Dominios",
+      "activo": 1,
+      "grupo": "Tecnología & IA"
+    },
+    {
+      "id": 8,
+      "nombre": "Entretenimiento",
+      "activo": 1,
+      "grupo": ""
+    },
+    {
+      "id": 17,
+      "nombre": "Hosting & Infraestructura",
+      "activo": 1,
+      "grupo": "Tecnología & IA"
+    },
+    {
+      "id": 16,
+      "nombre": "IA - API",
+      "activo": 1,
+      "grupo": "Tecnología & IA"
+    },
+    {
+      "id": 15,
+      "nombre": "IA - Suscripciones",
+      "activo": 1,
+      "grupo": "Tecnología & IA"
+    },
+    {
+      "id": 11,
+      "nombre": "Mascotas",
+      "activo": 1,
+      "grupo": ""
+    },
+    {
+      "id": 7,
+      "nombre": "Medicina/Salud",
+      "activo": 1,
+      "grupo": ""
+    },
+    {
+      "id": 12,
+      "nombre": "Nómina",
+      "activo": 1,
+      "grupo": ""
+    },
+    {
+      "id": 13,
+      "nombre": "Otros",
+      "activo": 1,
+      "grupo": ""
+    },
+    {
+      "id": 10,
+      "nombre": "Pagos",
+      "activo": 1,
+      "grupo": ""
+    },
+    {
+      "id": 9,
+      "nombre": "Personal",
+      "activo": 1,
+      "grupo": ""
+    },
+    {
+      "id": 3,
+      "nombre": "Restaurantes",
+      "activo": 1,
+      "grupo": ""
+    },
+    {
+      "id": 6,
+      "nombre": "Servicios",
+      "activo": 1,
+      "grupo": ""
+    },
+    {
+      "id": 20,
+      "nombre": "Software & Herramientas",
+      "activo": 1,
+      "grupo": "Tecnología & IA"
+    },
+    {
+      "id": 2,
+      "nombre": "Supermercado",
+      "activo": 1,
+      "grupo": ""
+    },
+    {
+      "id": 19,
+      "nombre": "TTS & Audio IA",
+      "activo": 1,
+      "grupo": "Tecnología & IA"
+    },
+    {
+      "id": 4,
+      "nombre": "Transporte",
+      "activo": 1,
+      "grupo": ""
+    },
+    {
+      "id": 14,
+      "nombre": "Viajes Antiguos",
+      "activo": 0,
+      "grupo": ""
+    },
+    {
+      "id": 18,
+      "nombre": "Voz & Telefonía",
+      "activo": 1,
+      "grupo": "Tecnología & IA"
+    }
+  ],
+  "metodos_pago": [
+    {
+      "id": 6,
+      "nombre": "Agrícola Black",
+      "tipo": "tarjeta",
+      "alias": "agrib",
+      "activo": 1
+    },
+    {
+      "id": 4,
+      "nombre": "BAC Black",
+      "tipo": "tarjeta",
+      "alias": "bacb",
+      "activo": 1
+    },
+    {
+      "id": 3,
+      "nombre": "BAC Super",
+      "tipo": "tarjeta",
+      "alias": "bacs",
+      "activo": 1
+    },
+    {
+      "id": 5,
+      "nombre": "Cusca Platinum",
+      "tipo": "tarjeta",
+      "alias": "cuscap",
+      "activo": 1
+    },
+    {
+      "id": 1,
+      "nombre": "Efectivo",
+      "tipo": "efectivo",
+      "alias": "ef",
+      "activo": 1
+    },
+    {
+      "id": 2,
+      "nombre": "Histórico/Efectivo",
+      "tipo": "efectivo",
+      "alias": "hef",
+      "activo": 1
+    },
+    {
+      "id": 7,
+      "nombre": "Promerica Platinum",
+      "tipo": "tarjeta",
+      "alias": "promp",
+      "activo": 1
+    },
+    {
+      "id": 8,
+      "nombre": "Visa Vieja",
+      "tipo": "tarjeta",
+      "alias": "vv",
+      "activo": 0
+    }
+  ],
+  "clasificaciones": [
+    "Gasto",
+    "Ingreso",
+    "Ajuste de Gastos",
+    "Ajuste de Ingresos",
+    "Gasto Recurrente",
+    "Ingreso Recurrente"
+  ],
+  "personas": [
+    "Daniela",
+    "Josue"
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "ok": true,
+  "periodo": "2026-11",
+  "filtros": {
+    "quien": "Josue",
+    "tipo": "Todos"
+  },
+  "transacciones": 67,
+  "kpis": {
+    "total_ingresos": 4500.0,
+    "total_egresos": 1280.86,
+    "balance": 3219.14,
+    "card_balance": -1393.8000000000002,
+    "all_ingresos": 4995.43,
+    "all_egresos": 3183.11,
+    "tasa_ahorro": 36.3,
+    "delta_tasa_ahorro": 0.7,
+    "delta_ingresos": -449.42,
+    "delta_egresos": -126.21,
+    "delta_balance": -323.21,
+    "delta_card": 169.2,
+    "periodo_prev": "2026-10"
+  },
+  "top_categorias_gasto": [
+    {
+      "categoria": "Casa",
+      "monto": 1025.16
+    },
+    {
+      "categoria": "Pagos",
+      "monto": 520.43
+    },
+    {
+      "categoria": "Supermercado",
+      "monto": 323.9
+    },
+    {
+      "categoria": "Entretenimiento",
+      "monto": 277.78
+    },
+    {
+      "categoria": "Mascotas",
+      "monto": 202.77
+    },
+    {
+      "categoria": "Transporte",
+      "monto": 170.49
+    },
+    {
+      "categoria": "Personal",
+      "monto": 132.46
+    },
+    {
+      "categoria": "Otros",
+      "monto": 124.96
+    }
+  ],
+  "total_ahorros": 43561.5,
+  "por_revisar_total": 12,
+  "cuotas_por_vencer_mes": 6
+}

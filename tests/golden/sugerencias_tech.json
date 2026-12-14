@@ -1,0 +1,86 @@
+{
+  "ok": true,
+  "total": 8,
+  "mostradas": 8,
+  "por_categoria": {
+    "Hosting & Infraestructura": 3,
+    "Voz & Telefonía": 2,
+    "IA - Suscripciones": 1,
+    "TTS & Audio IA": 1,
+    "IA - API": 1
+  },
+  "sugerencias": [
+    {
+      "id": 2280,
+      "fecha": "2026-11-11",
+      "descripcion": "SUPABASE PRO PLAN",
+      "monto": -25.0,
+      "categoria_actual": "Pagos",
+      "proveedor": "Supabase",
+      "categoria_sugerida": "Hosting & Infraestructura"
+    },
+    {
+      "id": 1973,
+      "fecha": "2026-08-11",
+      "descripcion": "DEEPGRAM SPEECH API",
+      "monto": -9.5,
+      "categoria_actual": "Otros",
+      "proveedor": "Deepgram",
+      "categoria_sugerida": "Voz & Telefonía"
+    },
+    {
+      "id": 1665,
+      "fecha": "2026-05-11",
+      "descripcion": "VERCEL PRO HOSTING",
+      "monto": -20.0,
+      "categoria_actual": "Pagos",
+      "proveedor": "Vercel",
+      "categoria_sugerida": "Hosting & Infraestructura"
+    },
+    {
+      "id": 1358,
+      "fecha": "2026-02-11",
+      "descripcion": "PERPLEXITY PRO SUB",
+      "monto": -20.0,
+      "categoria_actual": "Otros",
+      "proveedor": "Perplexity",
+      "categoria_sugerida": "IA - Suscripciones"
+    },
+    {
+      "id": 1051,
+      "fecha": "2025-11-11",
+      "descripcion": "TWILIO INC VOICE",
+      "monto": -12.75,
+      "categoria_actual": "Pagos",
+      "proveedor": "Twilio",
+      "categoria_sugerida": "Voz & Telefonía"
+    },
+    {
+      "id": 744,
+      "fecha": "2025-08-11",
+      "descripcion": "ELEVENLABS.IO AUDIO",
+      "monto": -22.0,
+      "categoria_actual": "Otros",
+      "proveedor": "ElevenLabs",
+      "categoria_sugerida": "TTS & Audio IA"
+    },
+    {
+      "id": 435,
+      "fecha": "2025-05-11",
+      "descripcion": "HETZNER ONLINE GMBH",
+      "monto": -16.2,
+      "categoria_actual": "Pagos",
+      "proveedor": "Hetzner",
+      "categoria_sugerida": "Hosting & Infraestructura"
+    },
+    {
+      "id": 127,
+      "fecha": "2025-02-11",
+      "descripcion": "OPENAI API BILLING",
+      "monto": -18.4,
+      "categoria_actual": "Otros",
+      "proveedor": "OpenAI",
+      "categoria_sugerida": "IA - API"
+    }
+  ]
+}

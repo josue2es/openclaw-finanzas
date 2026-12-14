@@ -13,12 +13,14 @@ from data import (
     eliminar_transacciones,
     lookup_id,
     marcar_transacciones_revisadas,
+    por_revisar_mask,
 )
 from tecnologia import TECH_GRUPO
 from ui_components import (
     category_badge_style,
     empty_state,
     format_currency,
+    open_confirm_dialog,
     open_transaction_dialog,
 )
 
@@ -51,7 +53,6 @@ def render_transacciones(
     render keeps search/filters/pagination intact after recategorizing, editing or deleting.
     """
     categorias_activas, _ = cargar_catalogos(solo_activos=True)
-    cat_nombres_activas = categorias_activas["nombre"].tolist()
 
     monto_min_all = float(df["monto"].min()) if not df.empty else 0.0
     monto_max_all = float(df["monto"].max()) if not df.empty else 0.0
@@ -78,41 +79,26 @@ def render_transacciones(
     cat_dialog = ui.dialog()
 
     def open_delete_dialog(ids: list[int], summary: str):
-        del_dialog.clear()
-        with del_dialog, ui.card().classes("lm-dialog-card w-full max-w-md p-6 gap-0"):
-            with ui.row().classes("items-center gap-3 mb-3"):
-                with ui.element("div").classes(
-                    "w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                ).style("background: var(--lm-expense-soft); color: var(--lm-expense);"):
-                    ui.icon("delete_outline", size="22px")
-                with ui.column().classes("gap-0.5"):
-                    ui.label("Confirmar eliminación").classes("text-base font-bold")
-                    ui.label("Esta acción no se puede deshacer.").classes("text-xs").style(
-                        "color: var(--lm-muted);"
-                    )
+        def confirm_delete():
+            eliminar_transacciones(ids)
+            del_dialog.close()
+            ui.notify(f"{len(ids)} transacción(es) eliminada(s).", type="positive")
+            on_data_changed()
 
-            ui.label(summary).classes("text-sm my-3")
-
-            def confirm_delete():
-                eliminar_transacciones(ids)
-                del_dialog.close()
-                ui.notify(f"{len(ids)} transacción(es) eliminada(s).", type="positive")
-                on_data_changed()
-
-            with ui.row().classes("w-full justify-end gap-2 mt-4"):
-                ui.button("Cancelar", on_click=del_dialog.close).props("flat no-caps")
-                ui.button("Eliminar", icon="delete", on_click=confirm_delete).props(
-                    "unelevated no-caps color=negative"
-                ).classes("rounded-xl px-4 font-semibold")
-
-        del_dialog.open()
+        open_confirm_dialog(
+            del_dialog,
+            title="Confirmar eliminación",
+            subtitle="Esta acción no se puede deshacer.",
+            summary=summary,
+            on_confirm=confirm_delete,
+        )
 
     def open_quick_cat_dialog(ids: list[int], titulo: str, subtitulo: str, current_cat: str | None = None):
         """1-click category reassignment for one or many transactions (Lunch Money-style triage)."""
         cat_dialog.clear()
         grupos: dict[str, list[str]] = {}
-        for _, c in categorias_activas.iterrows():
-            grupos.setdefault(str(c.get("grupo") or "").strip(), []).append(str(c["nombre"]))
+        for g, nombre in zip(categorias_activas["grupo"].tolist(), categorias_activas["nombre"].tolist()):
+            grupos.setdefault(str(g or "").strip(), []).append(str(nombre))
         # General categories first, then each named group (Tecnología & IA last for focus).
         orden = sorted(grupos, key=lambda g: (g != "", g == TECH_GRUPO, g))
 
@@ -174,14 +160,12 @@ def render_transacciones(
             return sub
 
         if local["solo_por_revisar"]:
-            unrev = sub["revisado"].fillna(0).astype(int) == 0 if "revisado" in sub.columns else False
-            uncat = sub["categoria"].isna() | (sub["categoria"].astype(str).str.strip() == "")
-            sub = sub[unrev | uncat]
+            sub = sub[por_revisar_mask(sub)]
 
         q = (local["search"] or "").strip()
         if q:
             mask = pd.concat(
-                [sub[c].astype(str).str.contains(q, case=False, na=False) for c in _SEARCH_COLS],
+                [sub[c].astype(str).str.contains(q, case=False, na=False, regex=False) for c in _SEARCH_COLS],
                 axis=1,
             ).any(axis=1)
             sub = sub[mask]
@@ -202,29 +186,43 @@ def render_transacciones(
         return sub.sort_values(["fecha", "id"], ascending=[False, False])
 
     def build_rows(sub: pd.DataFrame) -> list[dict]:
+        if sub.empty:
+            return []
+        ids = sub["id"].tolist()
+        fechas = sub["fecha"].dt.strftime("%Y-%m-%d").fillna("").tolist()
+        montos = sub["monto"].tolist()
+        descs = sub["descripcion"].tolist()
+        cats = sub["categoria"].tolist()
+        clases = sub["clasificacion"].tolist()
+        metodos = sub["metodo_pago"].tolist()
+        quienes = sub["quien"].tolist()
+        revisados = (
+            sub["revisado"].fillna(0).astype(int).tolist()
+            if "revisado" in sub.columns
+            else [0] * len(sub)
+        )
         rows = []
-        for _, r in sub.iterrows():
-            monto_val = float(r["monto"])
-            has_cat = pd.notna(r["categoria"]) and str(r["categoria"]).strip() != ""
-            cat_str = str(r["categoria"]) if has_cat else "Sin categoría"
-            fecha_str = r["fecha"].strftime("%Y-%m-%d") if pd.notna(r["fecha"]) else ""
-            rev_val = int(r["revisado"]) if "revisado" in r and pd.notna(r["revisado"]) else 0
-            needs_review = (rev_val == 0) or (not has_cat)
+        for tx_id, fecha_str, monto_raw, desc, cat, clas, metodo, quien, rev_val in zip(
+            ids, fechas, montos, descs, cats, clases, metodos, quienes, revisados
+        ):
+            monto_val = float(monto_raw)
+            has_cat = pd.notna(cat) and str(cat).strip() != ""
+            cat_str = str(cat) if has_cat else "Sin categoría"
             rows.append(
                 {
-                    "id": int(r["id"]),
+                    "id": int(tx_id),
                     "fecha": fecha_str,
-                    "descripcion": str(r["descripcion"]) if pd.notna(r["descripcion"]) else "",
+                    "descripcion": str(desc) if pd.notna(desc) else "",
                     "categoria": cat_str,
                     "cat_style": category_badge_style(cat_str, dark=dark),
                     "monto": monto_val,
                     "monto_fmt": format_currency(monto_val, signed=True),
                     "is_positive": monto_val >= 0,
-                    "clasificacion": str(r["clasificacion"]) if pd.notna(r["clasificacion"]) else "",
-                    "metodo_pago": str(r["metodo_pago"]) if pd.notna(r["metodo_pago"]) else "—",
-                    "quien": str(r["quien"]) if pd.notna(r["quien"]) and str(r["quien"]).strip() else "—",
+                    "clasificacion": str(clas) if pd.notna(clas) else "",
+                    "metodo_pago": str(metodo) if pd.notna(metodo) else "—",
+                    "quien": str(quien) if pd.notna(quien) and str(quien).strip() else "—",
                     "revisado": rev_val,
-                    "needs_review": needs_review,
+                    "needs_review": (rev_val == 0) or (not has_cat),
                 }
             )
         return rows
@@ -503,6 +501,10 @@ def render_transacciones(
         max_page = max(1, math.ceil(len(initial_rows) / rows_per_page))
         pagination["page"] = min(int(pagination.get("page") or 1), max_page)
 
+    def on_select(_=None):
+        local["selected_rows"] = list(table.selected or [])
+        update_bulk_buttons()
+
     with ui.element("div").classes("lm-card w-full mt-3 overflow-hidden"):
         table = ui.table(
             columns=columns,
@@ -510,6 +512,7 @@ def render_transacciones(
             row_key="id",
             selection="multiple",
             pagination=pagination,
+            on_select=on_select,
             on_pagination_change=lambda e: local.update({"pagination": dict(e.value or {})}),
         ).classes("lm-table w-full")
 
@@ -600,13 +603,6 @@ def render_transacciones(
             </q-td>
             """,
         )
-
-        def on_select(e):
-            local["selected_rows"] = list(table.selected or [])
-            update_bulk_buttons()
-
-        table.on("selection", on_select)
-        table.on("update:selected", on_select)
 
         def on_edit_row(e):
             if isinstance(e.args, dict):

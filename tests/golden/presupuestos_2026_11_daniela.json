@@ -1,0 +1,94 @@
+{
+  "ok": true,
+  "periodo": "2026-11",
+  "totales": {
+    "presupuestado": 2730.0,
+    "gastado": 799.66,
+    "restante": 1930.34,
+    "pct": 29.3
+  },
+  "presupuestos": [
+    {
+      "categoria": "Entretenimiento",
+      "presupuesto": 150.0,
+      "gastado": 131.6,
+      "restante": 18.4,
+      "pct": 87.7,
+      "estado": "alerta"
+    },
+    {
+      "categoria": "Medicina/Salud",
+      "presupuesto": 250.0,
+      "gastado": 108.1,
+      "restante": 141.9,
+      "pct": 43.2,
+      "estado": "ok"
+    },
+    {
+      "categoria": "Casa",
+      "presupuesto": 900.0,
+      "gastado": 303.36,
+      "restante": 596.64,
+      "pct": 33.7,
+      "estado": "ok"
+    },
+    {
+      "categoria": "Supermercado",
+      "presupuesto": 700.0,
+      "gastado": 148.58,
+      "restante": 551.42,
+      "pct": 21.2,
+      "estado": "ok"
+    },
+    {
+      "categoria": "Restaurantes",
+      "presupuesto": 220.0,
+      "gastado": 42.75,
+      "restante": 177.25,
+      "pct": 19.4,
+      "estado": "ok"
+    },
+    {
+      "categoria": "Transporte",
+      "presupuesto": 260.0,
+      "gastado": 41.68,
+      "restante": 218.32,
+      "pct": 16.0,
+      "estado": "ok"
+    },
+    {
+      "categoria": "Servicios",
+      "presupuesto": 160.0,
+      "gastado": 23.59,
+      "restante": 136.41,
+      "pct": 14.7,
+      "estado": "ok"
+    },
+    {
+      "categoria": "IA - API",
+      "presupuesto": 90.0,
+      "gastado": 0.0,
+      "restante": 90.0,
+      "pct": 0.0,
+      "estado": "ok"
+    }
+  ],
+  "sin_presupuesto_con_gasto": [
+    {
+      "categoria": "Otros",
+      "gastado": 163.84
+    },
+    {
+      "categoria": "Personal",
+      "gastado": 143.41
+    },
+    {
+      "categoria": "Mascotas",
+      "gastado": 72.15
+    },
+    {
+      "categoria": "Alimentación",
+      "gastado": 41.34
+    }
+  ]
+}

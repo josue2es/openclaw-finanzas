@@ -213,7 +213,7 @@ sudo systemctl restart fail2ban
 fail2ban-client status finanzas
 ```
 
-> **IP resolution note:** If running behind nginx, pass `X-Forwarded-For` or `X-Real-Ip` so fail2ban receives the real client IP. Direct connections fall back to the ASGI client host.
+> **IP resolution note:** If running behind a local/private reverse proxy (e.g. nginx on `127.0.0.1`), pass `X-Forwarded-For` or `X-Real-Ip` so fail2ban receives the real client IP. Proxy headers from direct public connections are ignored, and non-IP values are rejected to prevent log injection.
 
 ---
 

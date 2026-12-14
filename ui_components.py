@@ -1,6 +1,7 @@
 import hashlib
 import html
 from datetime import date
+from functools import lru_cache
 from typing import Callable
 
 from nicegui import ui
@@ -28,10 +29,16 @@ def esc(value) -> str:
     return html.escape("" if value is None else str(value), quote=True)
 
 
+_THEME_ASSETS_INJECTED = False
+
+
 def apply_theme(dark: bool = False):
     """Inject Lunch Money-inspired fonts, CSS variables, Quasar brand colors, and dark mode state."""
-    ui.add_head_html(HEAD_HTML, shared=True)
-    ui.add_css(APP_CSS, shared=True)
+    global _THEME_ASSETS_INJECTED
+    if not _THEME_ASSETS_INJECTED:
+        ui.add_head_html(HEAD_HTML, shared=True)
+        ui.add_css(APP_CSS, shared=True)
+        _THEME_ASSETS_INJECTED = True
     ui.colors(
         primary=BRAND_TEAL,
         secondary=BRAND_GOLD,
@@ -44,6 +51,7 @@ def apply_theme(dark: bool = False):
     return ui.dark_mode(value=dark)
 
 
+@lru_cache(maxsize=256)
 def category_badge_style(name: str, dark: bool = False) -> str:
     """Return deterministic inline CSS for a Lunch Money-style colored category pill."""
     key = (name or "Sin categoría").encode("utf-8")
@@ -140,6 +148,101 @@ def chart_card(
             ui.plotly(figure).classes("w-full").style(f"height: {height};")
 
 
+def category_pill(name: str, dark: bool = False):
+    """Render a Lunch Money-style colored category pill."""
+    ui.html(
+        f'<span class="lm-pill" style="{category_badge_style(name, dark=dark)}">{esc(name)}</span>',
+        sanitize=False,
+    )
+
+
+def dialog_header(
+    title: str,
+    on_close: Callable[[], None],
+    subtitle: str | None = None,
+    icon: str | None = None,
+    icon_bg: str = "var(--lm-teal-soft)",
+    icon_fg: str = "var(--lm-teal)",
+    margin_cls: str = "mb-4",
+):
+    """Render a consistent modal header with optional icon badge, title/subtitle, and close button."""
+    with ui.row().classes(f"w-full items-center justify-between {margin_cls}"):
+        with ui.row().classes("items-center gap-2.5"):
+            if icon:
+                with ui.element("div").classes(
+                    "w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                ).style(f"background: {icon_bg}; color: {icon_fg};"):
+                    ui.icon(icon, size="20px")
+            if subtitle:
+                with ui.column().classes("gap-0"):
+                    ui.label(title).classes("text-base font-bold")
+                    ui.label(subtitle).classes("text-xs").style("color: var(--lm-muted);")
+            else:
+                ui.label(title).classes("text-base font-bold")
+        ui.button(icon="close", on_click=on_close).props("flat round dense")
+
+
+def dialog_actions(
+    on_cancel: Callable[[], None],
+    confirm_label: str,
+    on_confirm: Callable[[], None],
+    *,
+    confirm_icon: str = "check",
+    cancel_label: str = "Cancelar",
+    negative: bool = False,
+    margin_cls: str = "mt-5",
+):
+    """Render a consistent modal footer with Cancel and primary/negative Confirm buttons."""
+    with ui.row().classes(f"w-full justify-end gap-2 {margin_cls}"):
+        ui.button(cancel_label, on_click=on_cancel).props("flat no-caps").style("color: var(--lm-muted);")
+        if negative:
+            ui.button(confirm_label, icon=confirm_icon, on_click=on_confirm).props(
+                "unelevated no-caps color=negative"
+            ).classes("rounded-xl px-4 font-semibold")
+        else:
+            ui.button(confirm_label, icon=confirm_icon, on_click=on_confirm).props(
+                "unelevated no-caps"
+            ).classes("rounded-xl px-5 font-semibold").style(
+                f"background-color: {BRAND_TEAL}; color: white;"
+            )
+
+
+def open_confirm_dialog(
+    dialog: ui.dialog,
+    *,
+    title: str,
+    subtitle: str,
+    summary: str,
+    on_confirm: Callable[[], None],
+    confirm_label: str = "Eliminar",
+    confirm_icon: str = "delete",
+    cancel_label: str = "Cancelar",
+    icon: str = "delete_outline",
+):
+    """Open a reusable destructive confirmation modal."""
+    dialog.clear()
+    with dialog, ui.card().classes("lm-dialog-card w-full max-w-md p-6 gap-0"):
+        with ui.row().classes("items-center gap-3 mb-3"):
+            with ui.element("div").classes(
+                "w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+            ).style("background: var(--lm-expense-soft); color: var(--lm-expense);"):
+                ui.icon(icon, size="22px")
+            with ui.column().classes("gap-0.5"):
+                ui.label(title).classes("text-base font-bold")
+                ui.label(subtitle).classes("text-xs").style("color: var(--lm-muted);")
+        ui.label(summary).classes("text-sm my-3")
+        dialog_actions(
+            dialog.close,
+            confirm_label,
+            on_confirm,
+            confirm_icon=confirm_icon,
+            cancel_label=cancel_label,
+            negative=True,
+            margin_cls="mt-4",
+        )
+    dialog.open()
+
+
 def empty_state(icon: str, title: str, subtitle: str):
     """Render a friendly centered empty-state card."""
     with ui.element("div").classes(
@@ -210,22 +313,17 @@ def open_transaction_dialog(
     )
 
     with dialog, ui.card().classes("lm-dialog-card w-full max-w-lg p-6 gap-0"):
-        with ui.row().classes("w-full items-center justify-between mb-5"):
-            with ui.row().classes("items-center gap-2.5"):
-                with ui.element("div").classes(
-                    "w-9 h-9 rounded-xl flex items-center justify-center"
-                ).style("background: var(--lm-teal-soft); color: var(--lm-teal);"):
-                    ui.icon("edit" if is_edit else "add", size="20px")
-                with ui.column().classes("gap-0"):
-                    ui.label(
-                        f"Editar transacción #{row_data['id']}" if is_edit else "Nueva transacción"
-                    ).classes("text-base font-bold")
-                    ui.label(
-                        "Actualiza los detalles de este movimiento"
-                        if is_edit
-                        else "Ingresa el monto en positivo; el signo se asigna según el tipo"
-                    ).classes("text-xs").style("color: var(--lm-muted);")
-            ui.button(icon="close", on_click=dialog.close).props("flat round dense")
+        dialog_header(
+            f"Editar transacción #{row_data['id']}" if is_edit else "Nueva transacción",
+            dialog.close,
+            subtitle=(
+                "Actualiza los detalles de este movimiento"
+                if is_edit
+                else "Ingresa el monto en positivo; el signo se asigna según el tipo"
+            ),
+            icon="edit" if is_edit else "add",
+            margin_cls="mb-5",
+        )
 
         with ui.element("div").classes("grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full"):
             f_fecha = ui.date_input("Fecha", value=default_fecha).props("outlined dense").classes("w-full")
@@ -301,16 +399,11 @@ def open_transaction_dialog(
             dialog.close()
             on_saved()
 
-        with ui.row().classes("w-full justify-end gap-2 mt-6"):
-            ui.button("Cancelar", on_click=dialog.close).props("flat no-caps").style(
-                "color: var(--lm-muted);"
-            )
-            ui.button(
-                "Guardar cambios" if is_edit else "Guardar transacción",
-                icon="check",
-                on_click=save_tx,
-            ).props("unelevated no-caps").classes("rounded-xl px-5 font-semibold").style(
-                f"background-color: {BRAND_TEAL}; color: white;"
-            )
+        dialog_actions(
+            dialog.close,
+            "Guardar cambios" if is_edit else "Guardar transacción",
+            save_tx,
+            margin_cls="mt-6",
+        )
 
     dialog.open()

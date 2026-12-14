@@ -1,0 +1,118 @@
+{
+  "ok": true,
+  "periodo": "2026-11",
+  "totales": {
+    "presupuestado": 2730.0,
+    "gastado": 2859.03,
+    "restante": -129.03,
+    "pct": 104.7
+  },
+  "presupuestos": [
+    {
+      "categoria": "Entretenimiento",
+      "presupuesto": 150.0,
+      "gastado": 409.38,
+      "restante": -259.38,
+      "pct": 272.9,
+      "estado": "excedido"
+    },
+    {
+      "categoria": "Casa",
+      "presupuesto": 900.0,
+      "gastado": 1328.52,
+      "restante": -428.52,
+      "pct": 147.6,
+      "estado": "excedido"
+    },
+    {
+      "categoria": "Transporte",
+      "presupuesto": 260.0,
+      "gastado": 212.17,
+      "restante": 47.83,
+      "pct": 81.6,
+      "estado": "alerta"
+    },
+    {
+      "categoria": "Servicios",
+      "presupuesto": 160.0,
+      "gastado": 122.02,
+      "restante": 37.98,
+      "pct": 76.3,
+      "estado": "ok"
+    },
+    {
+      "categoria": "Restaurantes",
+      "presupuesto": 220.0,
+      "gastado": 156.37,
+      "restante": 63.63,
+      "pct": 71.1,
+      "estado": "ok"
+    },
+    {
+      "categoria": "Supermercado",
+      "presupuesto": 700.0,
+      "gastado": 472.48,
+      "restante": 227.52,
+      "pct": 67.5,
+      "estado": "ok"
+    },
+    {
+      "categoria": "Medicina/Salud",
+      "presupuesto": 250.0,
+      "gastado": 125.03,
+      "restante": 124.97,
+      "pct": 50.0,
+      "estado": "ok"
+    },
+    {
+      "categoria": "IA - API",
+      "presupuesto": 90.0,
+      "gastado": 33.06,
+      "restante": 56.94,
+      "pct": 36.7,
+      "estado": "ok"
+    }
+  ],
+  "sin_presupuesto_con_gasto": [
+    {
+      "categoria": "Pagos",
+      "gastado": 520.43
+    },
+    {
+      "categoria": "Otros",
+      "gastado": 288.8
+    },
+    {
+      "categoria": "Personal",
+      "gastado": 275.87
+    },
+    {
+      "categoria": "Mascotas",
+      "gastado": 274.92
+    },
+    {
+      "categoria": "Alimentación",
+      "gastado": 74.9
+    },
+    {
+      "categoria": "IA - Suscripciones",
+      "gastado": 60.0
+    },
+    {
+      "categoria": "Hosting & Infraestructura",
+      "gastado": 29.88
+    },
+    {
+      "categoria": "TTS & Audio IA",
+      "gastado": 11.0
+    },
+    {
+      "categoria": "Voz & Telefonía",
+      "gastado": 4.68
+    },
+    {
+      "categoria": "Software & Herramientas",
+      "gastado": 4.0
+    }
+  ]
+}

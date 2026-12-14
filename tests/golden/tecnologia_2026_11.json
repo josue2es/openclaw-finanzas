@@ -1,0 +1,188 @@
+{
+  "ok": true,
+  "periodo": "2026-11",
+  "filtros": {
+    "quien": "Todos"
+  },
+  "total": 142.62,
+  "por_categoria": [
+    {
+      "categoria": "IA - Suscripciones",
+      "monto": 60.0
+    },
+    {
+      "categoria": "IA - API",
+      "monto": 33.06
+    },
+    {
+      "categoria": "Hosting & Infraestructura",
+      "monto": 29.88
+    },
+    {
+      "categoria": "TTS & Audio IA",
+      "monto": 11.0
+    },
+    {
+      "categoria": "Voz & Telefonía",
+      "monto": 4.68
+    },
+    {
+      "categoria": "Software & Herramientas",
+      "monto": 4.0
+    }
+  ],
+  "por_proveedor": [
+    {
+      "proveedor": "OpenAI",
+      "monto": 38.7
+    },
+    {
+      "proveedor": "Anthropic",
+      "monto": 34.36
+    },
+    {
+      "proveedor": "Cursor",
+      "monto": 20.0
+    },
+    {
+      "proveedor": "Hetzner",
+      "monto": 14.89
+    },
+    {
+      "proveedor": "ElevenLabs",
+      "monto": 11.0
+    },
+    {
+      "proveedor": "Mi VPS Local",
+      "monto": 9.99
+    },
+    {
+      "proveedor": "Cloudflare",
+      "monto": 5.0
+    },
+    {
+      "proveedor": "Twilio",
+      "monto": 4.68
+    },
+    {
+      "proveedor": "GitHub",
+      "monto": 4.0
+    }
+  ],
+  "tendencia_mensual": [
+    {
+      "mes": "2026-06",
+      "monto": 191.56
+    },
+    {
+      "mes": "2026-07",
+      "monto": 175.61
+    },
+    {
+      "mes": "2026-08",
+      "monto": 193.0
+    },
+    {
+      "mes": "2026-09",
+      "monto": 182.63
+    },
+    {
+      "mes": "2026-10",
+      "monto": 180.23
+    },
+    {
+      "mes": "2026-11",
+      "monto": 142.62
+    }
+  ],
+  "transacciones": [
+    {
+      "id": 2269,
+      "fecha": "2026-11-03",
+      "descripcion": "ChatGPT Plus subscription",
+      "proveedor": "OpenAI",
+      "categoria": "IA - Suscripciones",
+      "monto": 20.0
+    },
+    {
+      "id": 2279,
+      "fecha": "2026-11-03",
+      "descripcion": "Mi VPS Local — factura mensual",
+      "proveedor": "Mi VPS Local",
+      "categoria": "Hosting & Infraestructura",
+      "monto": 9.99
+    },
+    {
+      "id": 2270,
+      "fecha": "2026-11-05",
+      "descripcion": "Claude Pro monthly",
+      "proveedor": "Anthropic",
+      "categoria": "IA - Suscripciones",
+      "monto": 20.0
+    },
+    {
+      "id": 2271,
+      "fecha": "2026-11-07",
+      "descripcion": "Cursor Pro plan",
+      "proveedor": "Cursor",
+      "categoria": "IA - Suscripciones",
+      "monto": 20.0
+    },
+    {
+      "id": 2272,
+      "fecha": "2026-11-09",
+      "descripcion": "OpenAI API usage",
+      "proveedor": "OpenAI",
+      "categoria": "IA - API",
+      "monto": 18.7
+    },
+    {
+      "id": 2273,
+      "fecha": "2026-11-11",
+      "descripcion": "Anthropic API credits",
+      "proveedor": "Anthropic",
+      "categoria": "IA - API",
+      "monto": 14.36
+    },
+    {
+      "id": 2274,
+      "fecha": "2026-11-15",
+      "descripcion": "Hetzner Cloud VPS",
+      "proveedor": "Hetzner",
+      "categoria": "Hosting & Infraestructura",
+      "monto": 14.89
+    },
+    {
+      "id": 2275,
+      "fecha": "2026-11-17",
+      "descripcion": "Cloudflare Workers",
+      "proveedor": "Cloudflare",
+      "categoria": "Hosting & Infraestructura",
+      "monto": 5.0
+    },
+    {
+      "id": 2276,
+      "fecha": "2026-11-19",
+      "descripcion": "Twilio Voice usage",
+      "proveedor": "Twilio",
+      "categoria": "Voz & Telefonía",
+      "monto": 4.68
+    },
+    {
+      "id": 2277,
+      "fecha": "2026-11-21",
+      "descripcion": "ElevenLabs Creator",
+      "proveedor": "ElevenLabs",
+      "categoria": "TTS & Audio IA",
+      "monto": 11.0
+    },
+    {
+      "id": 2278,
+      "fecha": "2026-11-23",
+      "descripcion": "GitHub Pro",
+      "proveedor": "GitHub",
+      "categoria": "Software & Herramientas",
+      "monto": 4.0
+    }
+  ]
+}

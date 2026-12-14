@@ -1,0 +1,61 @@
+{
+  "ok": true,
+  "periodo": "2026-11",
+  "filtros": {
+    "quien": "Todos",
+    "tipo": "Gastos"
+  },
+  "transacciones": 98,
+  "kpis": {
+    "total_ingresos": 0.0,
+    "total_egresos": 1454.3799999999999,
+    "balance": -1454.3799999999999,
+    "card_balance": -2936.1100000000006,
+    "all_ingresos": 0.0,
+    "all_egresos": 4403.51,
+    "tasa_ahorro": null,
+    "delta_tasa_ahorro": null,
+    "delta_ingresos": 0.0,
+    "delta_egresos": -165.52,
+    "delta_balance": 165.52,
+    "delta_card": -155.38,
+    "periodo_prev": "2026-10"
+  },
+  "top_categorias_gasto": [
+    {
+      "categoria": "Casa",
+      "monto": 1328.52
+    },
+    {
+      "categoria": "Pagos",
+      "monto": 520.43
+    },
+    {
+      "categoria": "Supermercado",
+      "monto": 472.48
+    },
+    {
+      "categoria": "Entretenimiento",
+      "monto": 409.38
+    },
+    {
+      "categoria": "Otros",
+      "monto": 288.8
+    },
+    {
+      "categoria": "Personal",
+      "monto": 275.87
+    },
+    {
+      "categoria": "Mascotas",
+      "monto": 274.92
+    },
+    {
+      "categoria": "Transporte",
+      "monto": 212.17
+    }
+  ],
+  "total_ahorros": 43561.5,
+  "por_revisar_total": 12,
+  "cuotas_por_vencer_mes": 6
+}

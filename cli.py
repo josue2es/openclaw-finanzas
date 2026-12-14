@@ -13,11 +13,9 @@ import pandas as pd
 from config import (
     CLASIFICACIONES,
     CLASIFICACIONES_RECURRENTES,
-    CLASIFICACION_EGRESO,
     CLASIFICACION_INGRESO,
     DB_PATH,
     TIPO_OPCIONES,
-    TIPO_RECURRENTE,
 )
 from data import (
     actualizar_ahorro,
@@ -37,12 +35,15 @@ from data import (
     contar_cuotas_mes_o_vencidas,
     contar_por_revisar,
     db_mtime,
+    egresos_df,
     eliminar_transacciones,
     gastos_tech,
     guardar_presupuesto,
     init_planes_tables,
     marcar_cuota_pagada,
     marcar_transacciones_revisadas,
+    plan_completado,
+    por_revisar_mask,
     sugerencias_tech,
 )
 
@@ -132,7 +133,7 @@ def cmd_resumen(args):
     df = aplicar_filtros(df_todas, [mes], args.quien, args.tipo)
     kpis = calcular_kpis(df, df_todas=df_todas, quien=args.quien, tipo=args.tipo)
 
-    eg = df[(df["clasificacion"].isin(CLASIFICACION_EGRESO)) & (df["monto"] < 0)]
+    eg = egresos_df(df)
     top_cats = (
         eg.groupby("categoria")["monto"].sum().abs().sort_values(ascending=False).head(8)
         if not eg.empty
@@ -159,9 +160,7 @@ def cmd_listar(args):
     sub = aplicar_filtros(df_todas, periodos, args.quien, args.tipo)
 
     if args.por_revisar:
-        unrev = sub["revisado"].fillna(0).astype(int) == 0
-        uncat = sub["categoria"].isna() | (sub["categoria"].astype(str).str.strip() == "")
-        sub = sub[unrev | uncat]
+        sub = sub[por_revisar_mask(sub)]
     if args.categoria:
         sub = sub[sub["categoria"].fillna("").str.lower() == args.categoria.strip().lower()]
     if args.metodo:
@@ -170,7 +169,7 @@ def cmd_listar(args):
         q = args.buscar.strip()
         cols = ["descripcion", "categoria", "metodo_pago", "quien", "clasificacion"]
         mask = pd.concat(
-            [sub[c].astype(str).str.contains(q, case=False, na=False) for c in cols],
+            [sub[c].astype(str).str.contains(q, case=False, na=False, regex=False) for c in cols],
             axis=1,
         ).any(axis=1)
         sub = sub[mask]
@@ -187,7 +186,7 @@ def cmd_listar(args):
         "total": total_count,
         "mostrando": len(limited),
         "totales": {"ingresos": ingresos, "gastos": gastos, "neto": neto},
-        "transacciones": [_tx_to_dict(r) for _, r in limited.iterrows()],
+        "transacciones": [_tx_to_dict(r) for r in limited.to_dict("records")],
     })
 
 
@@ -351,7 +350,7 @@ def cmd_tecnologia(args):
                 "categoria": r["categoria"],
                 "monto": round(float(r["gasto"]), 2),
             }
-            for _, r in tech.sort_values("fecha").iterrows()
+            for r in tech.sort_values("fecha").to_dict("records")
         ],
     })
 
@@ -373,7 +372,7 @@ def cmd_sugerencias_tech(args):
                     ayuda="Ejecuta 'sugerencias-tech' (sin --aplicar) para ver los IDs válidos.",
                 )
             sug = sug[sug["id"].astype(int).isin(pedidos)]
-        asignaciones = [(int(r["id"]), int(r["sugerida_id"])) for _, r in sug.iterrows()]
+        asignaciones = list(zip(sug["id"].astype(int).tolist(), sug["sugerida_id"].astype(int).tolist()))
         actualizar_categorias_lote(asignaciones, marcar_revisado=True)
         _out({
             "ok": True,
@@ -401,7 +400,7 @@ def cmd_sugerencias_tech(args):
                 "proveedor": r["proveedor"],
                 "categoria_sugerida": r["sugerida"],
             }
-            for _, r in sug.iterrows()
+            for r in sug.to_dict("records")
         ],
     })
 
@@ -439,14 +438,14 @@ def cmd_presupuestos(args):
     df = aplicar_filtros(df_todas, [mes], args.quien, "Todos")
     pres = cargar_presupuestos()
 
-    eg = df[(df["clasificacion"].isin(CLASIFICACION_EGRESO)) & (df["monto"] < 0)]
+    eg = egresos_df(df)
     spent_by_cat = eg.groupby("categoria")["monto"].sum().abs().to_dict() if not eg.empty else {}
 
     budgeted = []
     unbudgeted = []
     total_cap = 0.0
     total_spent = 0.0
-    for _, row in pres.iterrows():
+    for row in pres.to_dict("records"):
         cname = str(row["categoria"])
         cap = float(row["monto_mensual"])
         spent = float(spent_by_cat.get(cname, 0.0))
@@ -498,19 +497,12 @@ def cmd_recurrentes(args):
     planes = cargar_planes(mtime)
     cuotas = cargar_cuotas(mtime)
 
-    def _completed(r) -> bool:
-        if str(r.get("tipo", "")) == TIPO_RECURRENTE:
-            return False
-        tc = int(r.get("num_cuotas") or 0)
-        return tc > 0 and int(r.get("cuotas_pagadas") or 0) >= tc
-
-    activos = planes[(planes["activo"] == 1) & (~planes.apply(_completed, axis=1))] if not planes.empty else planes
+    activos = planes[(planes["activo"] == 1) & (~planes.apply(plan_completado, axis=1))] if not planes.empty else planes
     egresos = activos[activos["clasificacion"] != "Ingreso Recurrente"] if not activos.empty else activos
     compromiso = round(float(egresos["monto_cuota"].sum()), 2) if not egresos.empty else 0.0
 
-    planes_list = []
-    for _, p in activos.iterrows():
-        planes_list.append({
+    planes_list = [
+        {
             "id": int(p["id"]),
             "nombre": str(p["nombre"]),
             "tipo": str(p["tipo"]),
@@ -523,7 +515,9 @@ def cmd_recurrentes(args):
             "cuotas_pagadas": int(p["cuotas_pagadas"]),
             "num_cuotas": int(p["num_cuotas"]),
             "proxima_cuota": str(p["proxima_cuota"])[:10] if pd.notna(p["proxima_cuota"]) and p["proxima_cuota"] else None,
-        })
+        }
+        for p in activos.to_dict("records")
+    ]
 
     cuotas_list = [
         {
@@ -537,7 +531,7 @@ def cmd_recurrentes(args):
             "monto_cuota": round(float(c["monto_cuota"]), 2),
             "metodo_pago": str(c["metodo_pago"]) if pd.notna(c["metodo_pago"]) else None,
         }
-        for _, c in cuotas.head(args.limite_cuotas).iterrows()
+        for c in cuotas.head(args.limite_cuotas).to_dict("records")
     ]
     _out({
         "ok": True,
@@ -627,7 +621,7 @@ def cmd_ahorros(args):
             "saldo": round(float(r["saldo"]), 2),
             "fecha_actualizacion": str(r["fecha_actualizacion"])[:10] if pd.notna(r["fecha_actualizacion"]) else None,
         }
-        for _, r in ahorros.iterrows()
+        for r in ahorros.to_dict("records")
     ]
     _out({
         "ok": True,

@@ -1,0 +1,46 @@
+{
+  "ok": true,
+  "total": 43561.5,
+  "cuentas": [
+    {
+      "id": 3,
+      "nombre": "Inversión ETF S&P 500",
+      "banco": "Interactive Brokers",
+      "tipo_cuenta": "Inversión",
+      "saldo": 18350.0,
+      "fecha_actualizacion": "2026-12-10"
+    },
+    {
+      "id": 1,
+      "nombre": "Fondo de Emergencia",
+      "banco": "Banco Agrícola",
+      "tipo_cuenta": "Ahorro",
+      "saldo": 12500.75,
+      "fecha_actualizacion": "2026-12-01"
+    },
+    {
+      "id": 2,
+      "nombre": "Cuenta Ahorro Principal",
+      "banco": "BAC Credomatic",
+      "tipo_cuenta": "Ahorro",
+      "saldo": 8420.5,
+      "fecha_actualizacion": "2026-12-05"
+    },
+    {
+      "id": 4,
+      "nombre": "Cuenta Corriente Hogar",
+      "banco": "Banco Promerica",
+      "tipo_cuenta": "Corriente",
+      "saldo": 2340.25,
+      "fecha_actualizacion": "2026-12-12"
+    },
+    {
+      "id": 5,
+      "nombre": "Reserva Viajes",
+      "banco": "Banco Cuscatlán",
+      "tipo_cuenta": "Ahorro",
+      "saldo": 1950.0,
+      "fecha_actualizacion": "2026-11-28"
+    }
+  ]
+}

@@ -11,9 +11,8 @@ from charts import (
     grafica_tendencia_mensual,
     grafica_top_categorias,
 )
-from config import CLASIFICACION_EGRESO
-from data import calcular_kpis, cargar_presupuestos
-from ui_components import chart_card, empty_state, esc, format_currency, kpi_card
+from data import calcular_kpis, cargar_presupuestos, egresos_df
+from ui_components import chart_card, empty_state, format_currency, kpi_card
 from views.tecnologia import render_tech_strip
 
 
@@ -122,10 +121,10 @@ def render_resumen(
             if has_budget:
                 n_months = max(1, int(df["mes_año"].dropna().nunique()))
                 total_budget = float(pres_activos["monto_mensual"].sum()) * n_months
-                egresos_df = df[(df["clasificacion"].isin(CLASIFICACION_EGRESO)) & (df["monto"] < 0)]
+                egresos = egresos_df(df)
                 budget_cats = set(pres_activos["categoria"].tolist())
                 spent_in_budget = float(
-                    egresos_df[egresos_df["categoria"].isin(budget_cats)]["monto"].abs().sum()
+                    egresos[egresos["categoria"].isin(budget_cats)]["monto"].abs().sum()
                 )
                 ratio = (spent_in_budget / total_budget) if total_budget > 0 else 0.0
                 bar_color = "negative" if ratio > 1.0 else ("warning" if ratio >= 0.8 else "primary")
