@@ -116,21 +116,38 @@ def test_all_charts_render_non_empty_and_empty(use_seed_db):
             fig = fn(df_nov, dark=dark)
             assert isinstance(fig, dict) and "data" in fig and "layout" in fig
             assert fig["config"] == charts.PLOTLY_CONFIG
+            tpl = fig["layout"]["template"]["layout"]
+            assert tpl["xaxis"]["automargin"] is True and tpl["xaxis"]["title"]["standoff"] == 15
+            assert tpl["yaxis"]["automargin"] is True and tpl["yaxis"]["title"]["standoff"] == 15
+            if fig["data"][0]["type"] == "pie":
+                assert fig["data"][0]["automargin"] is True
+            else:
+                assert fig["layout"]["xaxis"]["automargin"] is True
+                assert fig["layout"]["yaxis"]["automargin"] is True
             assert fn(df_empty, dark=dark) is None
 
         for fn in (charts.grafica_ahorros_barra, charts.grafica_ahorros_donut):
             fig = fn(ahorros, dark=dark)
             assert isinstance(fig, dict) and "data" in fig and "layout" in fig
+            if fig["data"][0]["type"] == "pie":
+                assert fig["data"][0]["automargin"] is True
+            else:
+                assert fig["layout"]["xaxis"]["automargin"] is True
+                assert fig["layout"]["yaxis"]["automargin"] is True
             assert fn(ah_empty, dark=dark) is None
 
         tech = data.gastos_tech(df_todas)
         meses = [f"2026-{m:02d}" for m in range(1, 13)]
         fig_m = charts.grafica_tech_mensual(tech, meses, dark=dark)
         assert isinstance(fig_m, dict) and len(fig_m["data"]) >= 6
+        assert fig_m["layout"]["xaxis"]["automargin"] is True
+        assert fig_m["layout"]["yaxis"]["automargin"] is True
         assert charts.grafica_tech_mensual(tech.iloc[0:0], meses, dark=dark) is None
 
         fig_p = charts.grafica_tech_proveedores(tech[tech["mes_año"] == "2026-11"], dark=dark)
         assert isinstance(fig_p, dict) and len(fig_p["data"]) >= 1
+        assert fig_p["layout"]["xaxis"]["automargin"] is True
+        assert fig_p["layout"]["yaxis"]["automargin"] is True
         assert charts.grafica_tech_proveedores(tech.iloc[0:0], dark=dark) is None
 
 

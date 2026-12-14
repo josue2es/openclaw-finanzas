@@ -14,9 +14,23 @@ from tecnologia import TECH_CATEGORIAS, color_categoria_tech
 
 PLOTLY_CONFIG = {"displayModeBar": False, "responsive": True}
 _MONO = "Inconsolata, monospace"
+# Minimal subset of plotly.io.templates["plotly"] so Plotly.js expands tight
+# margins around tick labels/titles (automargin) and separates axis titles from
+# tick labels (title.standoff=15) even when individual charts override axes.
+_BASE_TEMPLATE = {
+    "data": {"pie": [{"type": "pie", "automargin": True}]},
+    "layout": {
+        "autotypenumbers": "strict",
+        "hovermode": "closest",
+        "hoverlabel": {"align": "left"},
+        "xaxis": {"automargin": True, "ticks": "", "title": {"standoff": 15}, "zerolinewidth": 2},
+        "yaxis": {"automargin": True, "ticks": "", "title": {"standoff": 15}, "zerolinewidth": 2},
+    },
+}
 
 
 def _figure(data: list[dict], layout: dict) -> dict:
+    layout["template"] = _BASE_TEMPLATE
     return {"data": data, "layout": layout, "config": PLOTLY_CONFIG}
 
 
@@ -54,7 +68,7 @@ def _donut_chart(
     t = get_theme(dark)
     trace = {
         "type": "pie", "labels": labels, "values": values, "hole": hole,
-        "textposition": "outside", "textinfo": "percent+label",
+        "automargin": True, "textposition": "outside", "textinfo": "percent+label",
         "textfont": {"size": 11, "color": t["text"]},
         "hovertemplate": "<b>%{label}</b><br>$%{value:,.2f} (%{percent})<extra></extra>",
     }
@@ -229,10 +243,7 @@ def grafica_top_categorias(df: pd.DataFrame, dark: bool = False) -> dict | None:
     layout = get_chart_layout(dark)
     layout["margin"] = {"l": 12, "r": 56, "t": 12, "b": 16}
     layout["xaxis"] = {**layout["xaxis"], "title": {"text": "Total ($)"}}
-    layout["yaxis"] = {
-        "categoryorder": "total ascending", "gridcolor": t["grid"],
-        "linecolor": t["border"], "tickfont": {"color": t["muted"], "size": 11},
-    }
+    layout["yaxis"] = {**layout["yaxis"], "categoryorder": "total ascending"}
     layout["coloraxis"] = {
         "colorscale": [[0, "#F3B3A6" if not dark else "#7C332B"], [1, t["egreso"]]], "showscale": False,
     }
