@@ -26,7 +26,15 @@ from data import (
     reactivar_plan,
     toggle_plan_auto_pago,
 )
-from ui_components import empty_state, esc, format_currency, kpi_card
+from ui_components import (
+    dialog_actions,
+    dialog_header,
+    empty_state,
+    esc,
+    format_currency,
+    kpi_card,
+    open_confirm_dialog,
+)
 
 
 def _pago_label(r) -> str:
@@ -90,18 +98,14 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
         selected_id = preselect_cuota_id if preselect_cuota_id in cuota_by_id else next(iter(cuota_by_id))
 
         with pay_dialog, ui.card().classes("lm-dialog-card w-full max-w-xl p-6 gap-0"):
-            with ui.row().classes("w-full items-center justify-between mb-4"):
-                with ui.row().classes("items-center gap-2.5"):
-                    with ui.element("div").classes(
-                        "w-9 h-9 rounded-xl flex items-center justify-center"
-                    ).style("background: var(--lm-income-soft); color: var(--lm-income);"):
-                        ui.icon("check_circle", size="20px")
-                    with ui.column().classes("gap-0"):
-                        ui.label("Registrar pago").classes("text-base font-bold")
-                        ui.label("Avanza la cuota y opcionalmente crea la transacción").classes("text-xs").style(
-                            "color: var(--lm-muted);"
-                        )
-                ui.button(icon="close", on_click=pay_dialog.close).props("flat round dense")
+            dialog_header(
+                "Registrar pago",
+                pay_dialog.close,
+                subtitle="Avanza la cuota y opcionalmente crea la transacción",
+                icon="check_circle",
+                icon_bg="var(--lm-income-soft)",
+                icon_fg="var(--lm-income)",
+            )
 
             sel_cuota = ui.select(options, label="Pago a registrar", value=selected_id).props(
                 "outlined dense"
@@ -224,13 +228,7 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
                     )
                 on_data_changed()
 
-            with ui.row().classes("w-full justify-end gap-2 mt-6"):
-                ui.button("Cancelar", on_click=pay_dialog.close).props("flat no-caps")
-                ui.button("Registrar pago", icon="check", on_click=submit_pay).props(
-                    "unelevated no-caps"
-                ).classes("rounded-xl px-5 font-semibold").style(
-                    f"background-color: {BRAND_TEAL}; color: white;"
-                )
+            dialog_actions(pay_dialog.close, "Registrar pago", submit_pay, margin_cls="mt-6")
 
         pay_dialog.open()
 
@@ -247,18 +245,12 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
             a_opts = [str(plan_data["metodo_pago"])] + a_opts
 
         with edit_plan_dialog, ui.card().classes("lm-dialog-card w-full max-w-lg p-6 gap-0"):
-            with ui.row().classes("w-full items-center justify-between mb-4"):
-                with ui.row().classes("items-center gap-2.5"):
-                    with ui.element("div").classes(
-                        "w-9 h-9 rounded-xl flex items-center justify-center"
-                    ).style("background: var(--lm-teal-soft); color: var(--lm-teal);"):
-                        ui.icon("edit", size="20px")
-                    with ui.column().classes("gap-0"):
-                        ui.label("Editar plan").classes("text-base font-bold")
-                        ui.label("Los cambios aplican a los próximos pagos").classes("text-xs").style(
-                            "color: var(--lm-muted);"
-                        )
-                ui.button(icon="close", on_click=edit_plan_dialog.close).props("flat round dense")
+            dialog_header(
+                "Editar plan",
+                edit_plan_dialog.close,
+                subtitle="Los cambios aplican a los próximos pagos",
+                icon="edit",
+            )
 
             f_nombre = ui.input("Nombre", value=str(plan_data.get("nombre") or "")).props(
                 "outlined dense"
@@ -323,31 +315,19 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
                 ui.notify(f"Plan '{nombre_val}' actualizado.", type="positive")
                 on_data_changed()
 
-            with ui.row().classes("w-full justify-end gap-2 mt-6"):
-                ui.button("Cancelar", on_click=edit_plan_dialog.close).props("flat no-caps")
-                ui.button("Guardar cambios", icon="check", on_click=save_edit).props(
-                    "unelevated no-caps"
-                ).classes("rounded-xl px-5 font-semibold").style(
-                    f"background-color: {BRAND_TEAL}; color: white;"
-                )
+            dialog_actions(edit_plan_dialog.close, "Guardar cambios", save_edit, margin_cls="mt-6")
 
         edit_plan_dialog.open()
 
     def open_new_plan_dialog():
         new_plan_dialog.clear()
         with new_plan_dialog, ui.card().classes("lm-dialog-card w-full max-w-xl p-6 gap-0"):
-            with ui.row().classes("w-full items-center justify-between mb-4"):
-                with ui.row().classes("items-center gap-2.5"):
-                    with ui.element("div").classes(
-                        "w-9 h-9 rounded-xl flex items-center justify-center"
-                    ).style("background: var(--lm-teal-soft); color: var(--lm-teal);"):
-                        ui.icon("autorenew", size="20px")
-                    with ui.column().classes("gap-0"):
-                        ui.label("Nuevo plan de pago").classes("text-base font-bold")
-                        ui.label("Configura un plazo fijo o una suscripción recurrente").classes("text-xs").style(
-                            "color: var(--lm-muted);"
-                        )
-                ui.button(icon="close", on_click=new_plan_dialog.close).props("flat round dense")
+            dialog_header(
+                "Nuevo plan de pago",
+                new_plan_dialog.close,
+                subtitle="Configura un plazo fijo o una suscripción recurrente",
+                icon="autorenew",
+            )
 
             tipo_toggle = ui.toggle(
                 {TIPO_PLAZO_FIJO: "Plazo fijo", TIPO_RECURRENTE: "Recurrente (sin fin)"},
@@ -463,46 +443,33 @@ def render_recurrentes(on_data_changed: Callable[[], None], dark: bool = False):
                     )
                 on_data_changed()
 
-            with ui.row().classes("w-full justify-end gap-2 mt-6"):
-                ui.button("Cancelar", on_click=new_plan_dialog.close).props("flat no-caps")
-                ui.button("Crear plan", icon="add", on_click=submit_plan).props(
-                    "unelevated no-caps"
-                ).classes("rounded-xl px-5 font-semibold").style(
-                    f"background-color: {BRAND_TEAL}; color: white;"
-                )
+            dialog_actions(
+                new_plan_dialog.close, "Crear plan", submit_plan, confirm_icon="add", margin_cls="mt-6"
+            )
 
         new_plan_dialog.open()
 
     def open_cancel_dialog(plan_id: int, plan_nombre: str):
-        cancel_dialog.clear()
-        with cancel_dialog, ui.card().classes("lm-dialog-card w-full max-w-md p-6 gap-0"):
-            with ui.row().classes("items-center gap-3 mb-3"):
-                with ui.element("div").classes(
-                    "w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                ).style("background: var(--lm-expense-soft); color: var(--lm-expense);"):
-                    ui.icon("cancel", size="22px")
-                with ui.column().classes("gap-0.5"):
-                    ui.label("Cancelar plan").classes("text-base font-bold")
-                    ui.label(plan_nombre).classes("text-xs font-medium").style("color: var(--lm-muted);")
+        def confirm_cancel():
+            cancelar_plan(plan_id)
+            cancel_dialog.close()
+            ui.notify(f"Plan '{plan_nombre}' cancelado.", type="positive")
+            on_data_changed()
 
-            ui.label(
+        open_confirm_dialog(
+            cancel_dialog,
+            title="Cancelar plan",
+            subtitle=plan_nombre,
+            summary=(
                 "El plan se marcará como cancelado y dejará de mostrar cuotas pendientes. "
                 "Las cuotas ya pagadas permanecen intactas en tus transacciones."
-            ).classes("text-sm my-3")
-
-            def confirm_cancel():
-                cancelar_plan(plan_id)
-                cancel_dialog.close()
-                ui.notify(f"Plan '{plan_nombre}' cancelado.", type="positive")
-                on_data_changed()
-
-            with ui.row().classes("w-full justify-end gap-2 mt-4"):
-                ui.button("Volver", on_click=cancel_dialog.close).props("flat no-caps")
-                ui.button("Confirmar cancelación", icon="cancel", on_click=confirm_cancel).props(
-                    "unelevated no-caps color=negative"
-                ).classes("rounded-xl px-4 font-semibold")
-
-        cancel_dialog.open()
+            ),
+            on_confirm=confirm_cancel,
+            confirm_label="Confirmar cancelación",
+            confirm_icon="cancel",
+            cancel_label="Volver",
+            icon="cancel",
+        )
 
     # ── Action Bar ───────────────────────────────────────────────────────────
     with ui.row().classes("w-full items-center justify-between gap-3 flex-wrap mb-4"):

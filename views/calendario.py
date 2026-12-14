@@ -8,8 +8,7 @@ from nicegui import ui
 from config import BRAND_TEAL
 from data import cargar_cuotas, db_mtime
 from ui_components import (
-    category_badge_style,
-    esc,
+    category_pill,
     format_currency,
     open_transaction_dialog,
 )
@@ -289,11 +288,7 @@ def render_calendario(
                             ).style(b_style):
                                 with ui.row().classes("items-center gap-2.5"):
                                     ui.label(str(tx.get("descripcion") or "—")).classes("text-sm font-medium")
-                                    ui.html(
-                                        f'<span class="lm-pill" style="{category_badge_style(cname, dark=dark)}">'
-                                        f"{esc(cname)}</span>",
-                                        sanitize=False,
-                                    )
+                                    category_pill(cname, dark=dark)
                                     ui.label(str(tx.get("metodo_pago") or "—")).classes("text-xs").style(
                                         "color: var(--lm-muted);"
                                     )

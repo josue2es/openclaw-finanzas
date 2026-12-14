@@ -7,7 +7,15 @@ from nicegui import ui
 from charts import grafica_ahorros_barra, grafica_ahorros_donut
 from config import BRAND_TEAL
 from data import actualizar_ahorro, agregar_ahorro, eliminar_ahorro
-from ui_components import chart_card, empty_state, esc, format_currency
+from ui_components import (
+    chart_card,
+    dialog_actions,
+    dialog_header,
+    empty_state,
+    esc,
+    format_currency,
+    open_confirm_dialog,
+)
 
 _TIPOS_CUENTA = ["Ahorro", "Corriente", "Inversión", "Efectivo", "Cripto", "Otro"]
 
@@ -39,16 +47,11 @@ def render_ahorros(
         )
 
         with account_dialog, ui.card().classes("lm-dialog-card w-full max-w-md p-6 gap-0"):
-            with ui.row().classes("w-full items-center justify-between mb-4"):
-                with ui.row().classes("items-center gap-2.5"):
-                    with ui.element("div").classes(
-                        "w-9 h-9 rounded-xl flex items-center justify-center"
-                    ).style("background: var(--lm-teal-soft); color: var(--lm-teal);"):
-                        ui.icon("edit" if is_edit else "savings", size="20px")
-                    ui.label("Editar cuenta" if is_edit else "Nueva cuenta de ahorro").classes(
-                        "text-base font-bold"
-                    )
-                ui.button(icon="close", on_click=account_dialog.close).props("flat round dense")
+            dialog_header(
+                "Editar cuenta" if is_edit else "Nueva cuenta de ahorro",
+                account_dialog.close,
+                icon="edit" if is_edit else "savings",
+            )
 
             f_nombre = ui.input("Nombre de la cuenta", value=default_nombre, placeholder="Ej. Fondo de Emergencia").props(
                 "outlined dense"
@@ -85,11 +88,7 @@ def render_ahorros(
                 account_dialog.close()
                 on_data_changed()
 
-            with ui.row().classes("w-full justify-end gap-2 mt-5"):
-                ui.button("Cancelar", on_click=account_dialog.close).props("flat no-caps")
-                ui.button("Guardar", icon="check", on_click=save).props("unelevated no-caps").classes(
-                    "rounded-xl px-5 font-semibold"
-                ).style(f"background-color: {BRAND_TEAL}; color: white;")
+            dialog_actions(account_dialog.close, "Guardar", save)
 
         account_dialog.open()
 
@@ -97,13 +96,12 @@ def render_ahorros(
         """Fast 1-field modal to update a savings account balance & stamp today's date."""
         balance_dialog.clear()
         with balance_dialog, ui.card().classes("lm-dialog-card w-full max-w-sm p-6 gap-0"):
-            with ui.row().classes("w-full items-center justify-between mb-3"):
-                with ui.column().classes("gap-0"):
-                    ui.label("Actualizar saldo").classes("text-base font-bold")
-                    ui.label(f"{row_data['nombre']} · {row_data.get('banco') or '—'}").classes("text-xs").style(
-                        "color: var(--lm-muted);"
-                    )
-                ui.button(icon="close", on_click=balance_dialog.close).props("flat round dense")
+            dialog_header(
+                "Actualizar saldo",
+                balance_dialog.close,
+                subtitle=f"{row_data['nombre']} · {row_data.get('banco') or '—'}",
+                margin_cls="mb-3",
+            )
 
             f_saldo = ui.number(
                 "Nuevo saldo ($)", value=float(row_data["saldo"]), step=0.01, format="%.2f"
@@ -123,45 +121,24 @@ def render_ahorros(
                 on_data_changed()
 
             f_saldo.on("keydown.enter", lambda _: save_bal())
-
-            with ui.row().classes("w-full justify-end gap-2 mt-5"):
-                ui.button("Cancelar", on_click=balance_dialog.close).props("flat no-caps")
-                ui.button("Actualizar", icon="check", on_click=save_bal).props("unelevated no-caps").classes(
-                    "rounded-xl px-4 font-semibold"
-                ).style(f"background-color: {BRAND_TEAL}; color: white;")
+            dialog_actions(balance_dialog.close, "Actualizar", save_bal)
 
         balance_dialog.open()
 
     def open_delete_dialog(row_data: dict):
-        delete_dialog.clear()
-        with delete_dialog, ui.card().classes("lm-dialog-card w-full max-w-md p-6 gap-0"):
-            with ui.row().classes("items-center gap-3 mb-3"):
-                with ui.element("div").classes(
-                    "w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                ).style("background: var(--lm-expense-soft); color: var(--lm-expense);"):
-                    ui.icon("delete_outline", size="22px")
-                with ui.column().classes("gap-0.5"):
-                    ui.label("Eliminar cuenta").classes("text-base font-bold")
-                    ui.label("Esta acción no se puede deshacer.").classes("text-xs").style(
-                        "color: var(--lm-muted);"
-                    )
-            ui.label(
-                f"¿Eliminar la cuenta \"{row_data['nombre']}\" ({format_currency(float(row_data['saldo']))})?"
-            ).classes("text-sm my-3")
+        def confirm():
+            eliminar_ahorro(int(row_data["id"]))
+            delete_dialog.close()
+            ui.notify("Cuenta eliminada.", type="positive")
+            on_data_changed()
 
-            def confirm():
-                eliminar_ahorro(int(row_data["id"]))
-                delete_dialog.close()
-                ui.notify("Cuenta eliminada.", type="positive")
-                on_data_changed()
-
-            with ui.row().classes("w-full justify-end gap-2 mt-4"):
-                ui.button("Cancelar", on_click=delete_dialog.close).props("flat no-caps")
-                ui.button("Eliminar", icon="delete", on_click=confirm).props(
-                    "unelevated no-caps color=negative"
-                ).classes("rounded-xl px-4 font-semibold")
-
-        delete_dialog.open()
+        open_confirm_dialog(
+            delete_dialog,
+            title="Eliminar cuenta",
+            subtitle="Esta acción no se puede deshacer.",
+            summary=f"¿Eliminar la cuenta \"{row_data['nombre']}\" ({format_currency(float(row_data['saldo']))})?",
+            on_confirm=confirm,
+        )
 
     if ahorros.empty:
         with ui.row().classes("w-full justify-end mb-4"):

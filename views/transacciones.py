@@ -20,6 +20,7 @@ from ui_components import (
     category_badge_style,
     empty_state,
     format_currency,
+    open_confirm_dialog,
     open_transaction_dialog,
 )
 
@@ -78,34 +79,19 @@ def render_transacciones(
     cat_dialog = ui.dialog()
 
     def open_delete_dialog(ids: list[int], summary: str):
-        del_dialog.clear()
-        with del_dialog, ui.card().classes("lm-dialog-card w-full max-w-md p-6 gap-0"):
-            with ui.row().classes("items-center gap-3 mb-3"):
-                with ui.element("div").classes(
-                    "w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                ).style("background: var(--lm-expense-soft); color: var(--lm-expense);"):
-                    ui.icon("delete_outline", size="22px")
-                with ui.column().classes("gap-0.5"):
-                    ui.label("Confirmar eliminación").classes("text-base font-bold")
-                    ui.label("Esta acción no se puede deshacer.").classes("text-xs").style(
-                        "color: var(--lm-muted);"
-                    )
+        def confirm_delete():
+            eliminar_transacciones(ids)
+            del_dialog.close()
+            ui.notify(f"{len(ids)} transacción(es) eliminada(s).", type="positive")
+            on_data_changed()
 
-            ui.label(summary).classes("text-sm my-3")
-
-            def confirm_delete():
-                eliminar_transacciones(ids)
-                del_dialog.close()
-                ui.notify(f"{len(ids)} transacción(es) eliminada(s).", type="positive")
-                on_data_changed()
-
-            with ui.row().classes("w-full justify-end gap-2 mt-4"):
-                ui.button("Cancelar", on_click=del_dialog.close).props("flat no-caps")
-                ui.button("Eliminar", icon="delete", on_click=confirm_delete).props(
-                    "unelevated no-caps color=negative"
-                ).classes("rounded-xl px-4 font-semibold")
-
-        del_dialog.open()
+        open_confirm_dialog(
+            del_dialog,
+            title="Confirmar eliminación",
+            subtitle="Esta acción no se puede deshacer.",
+            summary=summary,
+            on_confirm=confirm_delete,
+        )
 
     def open_quick_cat_dialog(ids: list[int], titulo: str, subtitulo: str, current_cat: str | None = None):
         """1-click category reassignment for one or many transactions (Lunch Money-style triage)."""

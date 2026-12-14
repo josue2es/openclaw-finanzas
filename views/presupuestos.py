@@ -5,7 +5,15 @@ from nicegui import ui
 
 from config import BRAND_TEAL
 from data import cargar_presupuestos, egresos_df, guardar_presupuesto, guardar_presupuestos_lote
-from ui_components import category_badge_style, empty_state, esc, format_currency, kpi_card
+from ui_components import (
+    category_pill,
+    dialog_actions,
+    dialog_header,
+    empty_state,
+    esc,
+    format_currency,
+    kpi_card,
+)
 
 
 def render_presupuestos(
@@ -30,11 +38,7 @@ def render_presupuestos(
     def open_single_budget_dialog(cat_id: int, cat_name: str, current_monthly: float):
         edit_one_dialog.clear()
         with edit_one_dialog, ui.card().classes("lm-dialog-card w-full max-w-sm p-6 gap-0"):
-            with ui.row().classes("w-full items-center justify-between mb-3"):
-                with ui.column().classes("gap-0"):
-                    ui.label("Presupuesto mensual").classes("text-base font-bold")
-                    ui.label(cat_name).classes("text-xs").style("color: var(--lm-muted);")
-                ui.button(icon="close", on_click=edit_one_dialog.close).props("flat round dense")
+            dialog_header("Presupuesto mensual", edit_one_dialog.close, subtitle=cat_name, margin_cls="mb-3")
 
             f_monto = ui.number(
                 "Tope mensual ($)",
@@ -54,12 +58,7 @@ def render_presupuestos(
                 on_data_changed()
 
             f_monto.on("keydown.enter", lambda _: save())
-
-            with ui.row().classes("w-full justify-end gap-2 mt-5"):
-                ui.button("Cancelar", on_click=edit_one_dialog.close).props("flat no-caps")
-                ui.button("Guardar", icon="check", on_click=save).props("unelevated no-caps").classes(
-                    "rounded-xl px-4 font-semibold"
-                ).style(f"background-color: {BRAND_TEAL}; color: white;")
+            dialog_actions(edit_one_dialog.close, "Guardar", save)
 
         edit_one_dialog.open()
 
@@ -67,13 +66,12 @@ def render_presupuestos(
         batch_dialog.clear()
         inputs: list[tuple[int, ui.number]] = []
         with batch_dialog, ui.card().classes("lm-dialog-card w-full max-w-lg p-6 gap-0"):
-            with ui.row().classes("w-full items-center justify-between mb-3"):
-                with ui.column().classes("gap-0"):
-                    ui.label("Configurar presupuestos mensuales").classes("text-base font-bold")
-                    ui.label("Define el tope mensual por categoría ($0 = sin tope)").classes("text-xs").style(
-                        "color: var(--lm-muted);"
-                    )
-                ui.button(icon="close", on_click=batch_dialog.close).props("flat round dense")
+            dialog_header(
+                "Configurar presupuestos mensuales",
+                batch_dialog.close,
+                subtitle="Define el tope mensual por categoría ($0 = sin tope)",
+                margin_cls="mb-3",
+            )
 
             with ui.scroll_area().classes("w-full h-[380px] pr-2"):
                 with ui.column().classes("w-full gap-2.5"):
@@ -82,11 +80,7 @@ def render_presupuestos(
                         cname = str(row["categoria"])
                         curr = float(row["monto_mensual"])
                         with ui.row().classes("w-full items-center justify-between gap-3 no-wrap"):
-                            ui.html(
-                                f'<span class="lm-pill" style="{category_badge_style(cname, dark=dark)}">'
-                                f"{esc(cname)}</span>",
-                                sanitize=False,
-                            )
+                            category_pill(cname, dark=dark)
                             inp = ui.number(
                                 value=curr, min=0.0, step=10.0, format="%.2f"
                             ).props("outlined dense prefix=$").classes("w-36")
@@ -99,15 +93,56 @@ def render_presupuestos(
                 ui.notify("Presupuestos actualizados.", type="positive")
                 on_data_changed()
 
-            with ui.row().classes("w-full justify-end gap-2 mt-5"):
-                ui.button("Cancelar", on_click=batch_dialog.close).props("flat no-caps")
-                ui.button("Guardar todo", icon="check", on_click=save_all).props(
-                    "unelevated no-caps"
-                ).classes("rounded-xl px-5 font-semibold").style(
-                    f"background-color: {BRAND_TEAL}; color: white;"
-                )
+            dialog_actions(batch_dialog.close, "Guardar todo", save_all)
 
         batch_dialog.open()
+
+    def render_unbudgeted_card(unbudgeted_df: pd.DataFrame, *, empty_mode: bool):
+        items = sorted(
+            [
+                (int(r["categoria_id"]), str(r["categoria"]), spent_by_cat.get(str(r["categoria"]), 0.0))
+                for r in unbudgeted_df.to_dict("records")
+                if spent_by_cat.get(str(r["categoria"]), 0.0) > 0
+            ],
+            key=lambda x: x[2],
+            reverse=True,
+        )
+        if not items:
+            return
+        with ui.element("div").classes("lm-card w-full mt-5 overflow-hidden"):
+            with ui.row().classes("w-full items-center justify-between px-5 py-3.5").style(
+                "border-bottom: 1px solid var(--lm-border);"
+            ):
+                if empty_mode:
+                    ui.label("Categorías con gasto en este periodo").classes("text-sm font-bold")
+                    ui.label("Fija un tope rápido").classes("text-xs").style("color: var(--lm-muted);")
+                else:
+                    with ui.row().classes("items-center gap-2"):
+                        ui.label("Gastos sin presupuesto asignado").classes("text-sm font-bold")
+                        ui.html(f'<span class="lm-pill lm-pill-neutral">{len(items)}</span>', sanitize=False)
+                    ui.label(f"Total: {format_currency(sum(x[2] for x in items))}").classes(
+                        "lm-mono text-xs font-bold"
+                    ).style("color: var(--lm-muted);")
+
+            with ui.column().classes("w-full gap-0"):
+                for idx_u, (cid, cname, spent_val) in enumerate(items):
+                    b_style = "border-bottom: 1px solid var(--lm-border);" if idx_u < len(items) - 1 else ""
+                    with ui.row().classes(
+                        "w-full items-center justify-between px-5 py-3 gap-3 flex-wrap"
+                    ).style(b_style):
+                        category_pill(cname, dark=dark)
+                        with ui.row().classes("items-center gap-3"):
+                            lbl = f"Gastado: {format_currency(spent_val)}" if empty_mode else format_currency(spent_val)
+                            ui.label(lbl).classes("lm-mono text-sm font-semibold")
+                            ui.button(
+                                "Fijar tope",
+                                icon="add",
+                                on_click=lambda cid=cid, cn=cname, sv=spent_val: open_single_budget_dialog(
+                                    cid, cn, round(sv / months_scale, -1) or round(sv, 2)
+                                ),
+                            ).props("outline dense no-caps color=primary").classes(
+                                "rounded-lg px-3 text-xs font-semibold"
+                            )
 
     # ── Header Action Bar ────────────────────────────────────────────────────
     with ui.row().classes("w-full items-center justify-between gap-3 flex-wrap mb-4"):
@@ -141,46 +176,7 @@ def render_presupuestos(
             "Aún no has configurado presupuestos",
             "Haz clic en 'Configurar presupuestos' para asignar un tope mensual a tus categorías clave.",
         )
-        # Also show categories with spending this period for 1-click setup
-        if spent_by_cat:
-            with ui.element("div").classes("lm-card w-full mt-5 overflow-hidden"):
-                with ui.row().classes("w-full items-center justify-between px-5 py-3.5").style(
-                    "border-bottom: 1px solid var(--lm-border);"
-                ):
-                    ui.label("Categorías con gasto en este periodo").classes("text-sm font-bold")
-                    ui.label("Fija un tope rápido").classes("text-xs").style("color: var(--lm-muted);")
-                with ui.column().classes("w-full gap-0"):
-                    active_unbudgeted = [
-                        (int(r["categoria_id"]), str(r["categoria"]), spent_by_cat.get(str(r["categoria"]), 0.0))
-                        for r in unbudgeted.to_dict("records")
-                        if spent_by_cat.get(str(r["categoria"]), 0.0) > 0
-                    ]
-                    active_unbudgeted.sort(key=lambda x: x[2], reverse=True)
-                    for idx_u, (cid, cname, spent_val) in enumerate(active_unbudgeted):
-                        b_style = (
-                            "border-bottom: 1px solid var(--lm-border);" if idx_u < len(active_unbudgeted) - 1 else ""
-                        )
-                        with ui.row().classes(
-                            "w-full items-center justify-between px-5 py-3 gap-3 flex-wrap"
-                        ).style(b_style):
-                            ui.html(
-                                f'<span class="lm-pill" style="{category_badge_style(cname, dark=dark)}">'
-                                f"{esc(cname)}</span>",
-                                sanitize=False,
-                            )
-                            with ui.row().classes("items-center gap-3"):
-                                ui.label(f"Gastado: {format_currency(spent_val)}").classes(
-                                    "lm-mono text-sm font-semibold"
-                                )
-                                ui.button(
-                                    "Fijar tope",
-                                    icon="add",
-                                    on_click=lambda cid=cid, cn=cname, sv=spent_val: open_single_budget_dialog(
-                                        cid, cn, round(sv / months_scale, -1) or round(sv, 2)
-                                    ),
-                                ).props("outline dense no-caps color=primary").classes(
-                                    "rounded-lg px-3 text-xs font-semibold"
-                                )
+        render_unbudgeted_card(unbudgeted, empty_mode=True)
         return
 
     # ── Compute Summary KPIs ─────────────────────────────────────────────────
@@ -250,27 +246,20 @@ def render_presupuestos(
                 pct = float(row["pct"])
 
                 if pct > 1.0:
-                    bar_color = "negative"
-                    status_cls = "lm-pill lm-pill-expense"
+                    bar_color, status_cls = "negative", "lm-pill lm-pill-expense"
                     status_txt = f"Excedido {format_currency(abs(rem_val))}"
                 elif pct >= 0.8:
-                    bar_color = "warning"
-                    status_cls = "lm-pill lm-pill-gold"
+                    bar_color, status_cls = "warning", "lm-pill lm-pill-gold"
                     status_txt = f"Quedan {format_currency(rem_val)}"
                 else:
-                    bar_color = "primary"
-                    status_cls = "lm-pill lm-pill-income"
+                    bar_color, status_cls = "primary", "lm-pill lm-pill-income"
                     status_txt = f"Quedan {format_currency(rem_val)}"
 
                 b_style = "border-bottom: 1px solid var(--lm-border);" if idx_b < len(rows_list) - 1 else ""
                 with ui.column().classes("w-full px-5 py-4 gap-2").style(b_style):
                     with ui.row().classes("w-full items-center justify-between gap-3 flex-wrap"):
                         with ui.row().classes("items-center gap-2.5"):
-                            ui.html(
-                                f'<span class="lm-pill" style="{category_badge_style(cname, dark=dark)}">'
-                                f"{esc(cname)}</span>",
-                                sanitize=False,
-                            )
+                            category_pill(cname, dark=dark)
                             ui.html(
                                 f'<span class="{status_cls} lm-mono">{esc(status_txt)}</span>',
                                 sanitize=False,
@@ -294,49 +283,4 @@ def render_presupuestos(
                     ).classes("w-full")
 
     # ── Unbudgeted categories with spending in this period ───────────────────
-    unbudgeted_spent = [
-        (int(r["categoria_id"]), str(r["categoria"]), spent_by_cat.get(str(r["categoria"]), 0.0))
-        for r in unbudgeted.to_dict("records")
-        if spent_by_cat.get(str(r["categoria"]), 0.0) > 0
-    ]
-    unbudgeted_spent.sort(key=lambda x: x[2], reverse=True)
-
-    if unbudgeted_spent:
-        with ui.element("div").classes("lm-card w-full mt-5 overflow-hidden"):
-            with ui.row().classes("w-full items-center justify-between px-5 py-3.5").style(
-                "border-bottom: 1px solid var(--lm-border);"
-            ):
-                with ui.row().classes("items-center gap-2"):
-                    ui.label("Gastos sin presupuesto asignado").classes("text-sm font-bold")
-                    ui.html(
-                        f'<span class="lm-pill lm-pill-neutral">{len(unbudgeted_spent)}</span>',
-                        sanitize=False,
-                    )
-                ui.label(
-                    f"Total: {format_currency(sum(x[2] for x in unbudgeted_spent))}"
-                ).classes("lm-mono text-xs font-bold").style("color: var(--lm-muted);")
-
-            with ui.column().classes("w-full gap-0"):
-                for idx_u, (cid, cname, spent_val) in enumerate(unbudgeted_spent):
-                    b_style = (
-                        "border-bottom: 1px solid var(--lm-border);" if idx_u < len(unbudgeted_spent) - 1 else ""
-                    )
-                    with ui.row().classes(
-                        "w-full items-center justify-between px-5 py-3 gap-3 flex-wrap"
-                    ).style(b_style):
-                        ui.html(
-                            f'<span class="lm-pill" style="{category_badge_style(cname, dark=dark)}">'
-                            f"{esc(cname)}</span>",
-                            sanitize=False,
-                        )
-                        with ui.row().classes("items-center gap-3"):
-                            ui.label(format_currency(spent_val)).classes("lm-mono text-sm font-semibold")
-                            ui.button(
-                                "Fijar tope",
-                                icon="add",
-                                on_click=lambda cid=cid, cn=cname, sv=spent_val: open_single_budget_dialog(
-                                    cid, cn, round(sv / months_scale, -1) or round(sv, 2)
-                                ),
-                            ).props("outline dense no-caps color=primary").classes(
-                                "rounded-lg px-3 text-xs font-semibold"
-                            )
+    render_unbudgeted_card(unbudgeted, empty_mode=False)
