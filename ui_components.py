@@ -29,10 +29,16 @@ def esc(value) -> str:
     return html.escape("" if value is None else str(value), quote=True)
 
 
+_THEME_ASSETS_INJECTED = False
+
+
 def apply_theme(dark: bool = False):
     """Inject Lunch Money-inspired fonts, CSS variables, Quasar brand colors, and dark mode state."""
-    ui.add_head_html(HEAD_HTML, shared=True)
-    ui.add_css(APP_CSS, shared=True)
+    global _THEME_ASSETS_INJECTED
+    if not _THEME_ASSETS_INJECTED:
+        ui.add_head_html(HEAD_HTML, shared=True)
+        ui.add_css(APP_CSS, shared=True)
+        _THEME_ASSETS_INJECTED = True
     ui.colors(
         primary=BRAND_TEAL,
         secondary=BRAND_GOLD,

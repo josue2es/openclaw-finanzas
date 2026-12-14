@@ -104,3 +104,28 @@ def test_all_charts_render_non_empty_and_empty(use_seed_db):
         fig_p = charts.grafica_tech_proveedores(tech[tech["mes_año"] == "2026-11"], dark=dark)
         assert isinstance(fig_p, dict) and len(fig_p["data"]) >= 1
         assert charts.grafica_tech_proveedores(tech.iloc[0:0], dark=dark) is None
+
+
+def test_apply_theme_injects_shared_assets_once():
+    from nicegui import Client
+    from nicegui.page import page as Page
+
+    import ui_components
+
+    prev_head = Client.shared_head_html
+    prev_flag = ui_components._THEME_ASSETS_INJECTED
+    try:
+        Client.shared_head_html = ""
+        ui_components._THEME_ASSETS_INJECTED = False
+
+        for _ in range(5):
+            c = Client(Page("/"), request=None)
+            with c:
+                ui_components.apply_theme(dark=False)
+            c.delete()
+
+        assert Client.shared_head_html.count("Plus+Jakarta+Sans") == 1
+        assert Client.shared_head_html.count("addStyle(") == 1
+    finally:
+        Client.shared_head_html = prev_head
+        ui_components._THEME_ASSETS_INJECTED = prev_flag
