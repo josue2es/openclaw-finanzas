@@ -22,11 +22,39 @@ def test_verify_password_constant_time(monkeypatch):
 
 
 def test_get_client_ip_precedence():
+    # Trusted local proxy (127.0.0.1) with internal hop: picks rightmost public IP
     req_xff = SimpleNamespace(
         headers={"x-forwarded-for": "203.0.113.5, 10.0.0.1", "x-real-ip": "198.51.100.2"},
         client=SimpleNamespace(host="127.0.0.1"),
     )
     assert auth._get_client_ip(req_xff) == "203.0.113.5"
+
+    # Trusted proxy where attacker prepended a spoofed IP before nginx appended real client IP
+    req_spoof_chain = SimpleNamespace(
+        headers={"x-forwarded-for": "1.1.1.1, 203.0.113.9"},
+        client=SimpleNamespace(host="127.0.0.1"),
+    )
+    assert auth._get_client_ip(req_spoof_chain) == "203.0.113.9"
+
+    # Direct public peer cannot spoof X-Forwarded-For (valid IP or log injection)
+    req_direct_spoof_ip = SimpleNamespace(
+        headers={"x-forwarded-for": "8.8.8.8"},
+        client=SimpleNamespace(host="198.51.100.42"),
+    )
+    assert auth._get_client_ip(req_direct_spoof_ip) == "198.51.100.42"
+
+    req_direct_spoof = SimpleNamespace(
+        headers={"x-forwarded-for": "1.2.3.4\n2026-12-13 00:00:00 Authentication failure from 5.6.7.8"},
+        client=SimpleNamespace(host="198.51.100.42"),
+    )
+    assert auth._get_client_ip(req_direct_spoof) == "198.51.100.42"
+
+    # Even behind a trusted proxy, invalid/injected header values are rejected
+    req_injection = SimpleNamespace(
+        headers={"x-forwarded-for": "1.2.3.4\nAuthentication failure from 5.6.7.8"},
+        client=SimpleNamespace(host="127.0.0.1"),
+    )
+    assert auth._get_client_ip(req_injection) == "127.0.0.1"
 
     req_xri = SimpleNamespace(
         headers={"x-real-ip": "198.51.100.2"},

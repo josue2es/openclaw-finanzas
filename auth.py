@@ -1,4 +1,5 @@
 import hmac
+import ipaddress
 import logging
 import os
 
@@ -23,22 +24,56 @@ if not _auth_logger.handlers:
     _auth_logger.addHandler(_handler)
 
 
+_TRUSTED_PROXY_NETS = (
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+)
+
+
+def _is_trusted_proxy(host: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(host)
+        return any(addr in net for net in _TRUSTED_PROXY_NETS)
+    except ValueError:
+        return False
+
+
+def _parse_ip(raw: str) -> str | None:
+    try:
+        return str(ipaddress.ip_address(raw.strip()))
+    except ValueError:
+        return None
+
+
 def _get_client_ip(request: Request | None = None) -> str:
     """Extract the real client IP from request headers for fail2ban logging.
 
-    Priority: X-Forwarded-For (nginx/proxy sets this) → X-Real-Ip (alternative proxy header)
-    → direct ASGI client host → "unknown".
-    X-Forwarded-For can contain a comma-separated chain when there are multiple proxies;
-    we take the first entry, which is the original client.
+    Proxy headers (X-Forwarded-For, X-Real-Ip) are only trusted when the direct
+    ASGI peer is loopback or private (e.g. local nginx) so direct clients cannot
+    spoof IPs or inject forged lines into /var/log/finanzas-auth.log.
     """
     try:
         if request is not None:
-            headers = request.headers
-            forwarded = headers.get("x-forwarded-for") or headers.get("x-real-ip")
-            if forwarded:
-                return forwarded.split(",")[0].strip()
-            if request.client and request.client.host:
-                return request.client.host
+            peer = request.client.host if (request.client and request.client.host) else ""
+            if peer and _is_trusted_proxy(peer):
+                headers = request.headers
+                forwarded = headers.get("x-forwarded-for") or headers.get("x-real-ip")
+                if forwarded:
+                    parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+                    for entry in reversed(parts):
+                        ip = _parse_ip(entry)
+                        if ip is not None and not _is_trusted_proxy(ip):
+                            return ip
+                    for entry in parts:
+                        ip = _parse_ip(entry)
+                        if ip is not None:
+                            return ip
+            if peer:
+                return _parse_ip(peer) or "unknown"
     except Exception:
         pass
     return "unknown"
