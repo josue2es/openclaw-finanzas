@@ -20,10 +20,10 @@ import argparse
 import json
 import os
 import re
-import shlex
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, date, timedelta
 from html.parser import HTMLParser
 
@@ -224,8 +224,8 @@ def read_email(email_id: int, folder: str = "INBOX") -> str:
     leería otro mensaje con el mismo ID en INBOX (los flags van antes del ID).
     """
     result = subprocess.run(
-        f"himalaya message read --folder {shlex.quote(folder)} {email_id}",
-        shell=True, capture_output=True, text=True, timeout=25
+        ["himalaya", "message", "read", "--folder", folder, str(email_id)],
+        capture_output=True, text=True, timeout=25,
     )
     body = result.stdout
     # Extraer parte HTML
@@ -240,9 +240,13 @@ def download_attachments(email_id: int, target_dir: str, folder: str = "INBOX") 
     """Descarga adjuntos de un correo y devuelve lista de rutas (folder = carpeta de origen)."""
     os.makedirs(target_dir, exist_ok=True)
     subprocess.run(
-        f"himalaya attachment download --folder {shlex.quote(folder)} "
-        f"--downloads-dir {target_dir} {email_id}",
-        shell=True, capture_output=True, text=True, timeout=30,
+        [
+            "himalaya", "attachment", "download",
+            "--folder", folder,
+            "--downloads-dir", target_dir,
+            str(email_id),
+        ],
+        capture_output=True, text=True, timeout=30,
     )
     files = []
     for f in os.listdir(target_dir):
@@ -990,12 +994,16 @@ def _sweep_folder(folder: str, cutoff, page_size: int = 100, max_pages: int = 80
     """Barre una carpeta completa paginando hasta encontrar correos más viejos que cutoff."""
     found = []
     for page in range(1, max_pages + 1):
-        cmd = (f"himalaya envelope list --folder {shlex.quote(folder)} "
-               f"--page-size {page_size} --page {page}")
+        cmd = [
+            "himalaya", "envelope", "list",
+            "--folder", folder,
+            "--page-size", str(page_size),
+            "--page", str(page),
+        ]
         emails = []
         for attempt in range(3):  # reintenta ante fallo/timeout transitorio de IMAP
             try:
-                result = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=90)
+                result = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
                 emails = parse_envelope_list(result.stdout)
             except subprocess.TimeoutExpired:
                 emails = []
@@ -1174,9 +1182,7 @@ def run(days_back: int = DAYS_BACK_DEFAULT, dry_run: bool = False,
             report["detalle"].append(
                 f"INFO ABONO-RECIBIDO id={e['id']} {e['parsed_date'].date()}{extra} (no insertado: posible movimiento entre cuentas propias — verificar)"
             )
-        elif any(kw in subject_lower for kw in FACTURA_SUBJECT_KW) or \
-             (any(k in from_norm for k in factura_keys) and
-              any(kw in subject_lower for kw in FACTURA_SUBJECT_KW)):
+        elif any(kw in subject_lower for kw in FACTURA_SUBJECT_KW):
             # DTE: el pipeline filtra por receptor y omite utilities — el asunto basta
             factura_emails.append(e)
         else:
@@ -1283,23 +1289,23 @@ def run(days_back: int = DAYS_BACK_DEFAULT, dry_run: bool = False,
     dtes = []
     for e in factura_emails:
         try:
-            target_dir = f"/tmp/dte_{e['id']}"
-            files = download_attachments(e["id"], target_dir, e.get("folder", "INBOX"))
-            json_file = next((f for f in files if f.endswith(".json")), None)
-            if json_file:
-                dte = parse_dte_json(json_file)
-                # Filter: only process DTEs where receptor is Josue
-                receptor_name = (dte.get("receptor", "") or "").lower()
-                if "josue" not in receptor_name and "escalante" not in receptor_name:
-                    # Skip DTEs not addressed to the user (e.g. veterinary receipts)
-                    continue
-                # Skip utility bills (Claro, AES, etc.) — son facturas por pagar, no gastos realizados
-                emisor_name = (dte.get("emisor_nombre", "") or dte.get("emisor_comercial", "") or "").lower()
-                if any(kw in emisor_name for kw in SKIP_DTE_EMISORS):
-                    report["detalle"].append(f"OMITIDO DTE {dte['fecha']} ${dte['total']:.2f} {dte['emisor_comercial'][:40]} (factura por pagar)")
-                    continue
-                dte["email_id"] = e["id"]
-                dtes.append(dte)
+            with tempfile.TemporaryDirectory(prefix=f"dte_{e['id']}_") as target_dir:
+                files = download_attachments(e["id"], target_dir, e.get("folder", "INBOX"))
+                json_file = next((f for f in files if f.endswith(".json")), None)
+                if json_file:
+                    dte = parse_dte_json(json_file)
+                    # Filter: only process DTEs where receptor is Josue
+                    receptor_name = (dte.get("receptor", "") or "").lower()
+                    if "josue" not in receptor_name and "escalante" not in receptor_name:
+                        # Skip DTEs not addressed to the user (e.g. veterinary receipts)
+                        continue
+                    # Skip utility bills (Claro, AES, etc.) — son facturas por pagar, no gastos realizados
+                    emisor_name = (dte.get("emisor_nombre", "") or dte.get("emisor_comercial", "") or "").lower()
+                    if any(kw in emisor_name for kw in SKIP_DTE_EMISORS):
+                        report["detalle"].append(f"OMITIDO DTE {dte['fecha']} ${dte['total']:.2f} {dte['emisor_comercial'][:40]} (factura por pagar)")
+                        continue
+                    dte["email_id"] = e["id"]
+                    dtes.append(dte)
         except Exception as ex:
             report["errores"].append(f"Error procesando DTE {e['id']}: {ex}")
 

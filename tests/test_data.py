@@ -404,3 +404,41 @@ def test_match_recurrentes_evaluar_par_and_senal_parcial():
     tx_partial = {"id": 105, "fecha": date(2026, 11, 19), "monto": -19.00, "desc": "NETFLIX.COM", "ndesc": "netflix.com", "tipo_abono_id": 5}
     assert mr.evaluar_par(tx_partial, cu) is None
     assert mr.senal_parcial(tx_partial, cu) is True
+
+
+def test_match_recurrentes_rival_tx_revisar_count(tmp_path, monkeypatch):
+    # Two rival transactions matching the same pending cuota must both be logged
+    # as REVISAR-MATCH and counted in MATCH-RESUMEN revisar=2 (not 0).
+    db_file = tmp_path / "match_test.db"
+    today = date.today().isoformat()
+    conn = sqlite3.connect(str(db_file))
+    conn.executescript(
+        f"""
+        CREATE TABLE planes_pago (
+            id INTEGER PRIMARY KEY, nombre TEXT, monto_cuota REAL, dia_cobro INTEGER,
+            tipo_abono_id INTEGER, clasificacion TEXT, tipo TEXT, activo INTEGER
+        );
+        CREATE TABLE cuotas_pago (
+            id INTEGER PRIMARY KEY, plan_id INTEGER, num_cuota INTEGER,
+            fecha_programada TEXT, fecha_pago TEXT, transaccion_id INTEGER
+        );
+        CREATE TABLE transacciones (
+            id INTEGER PRIMARY KEY, fecha TEXT, monto REAL, descripcion TEXT,
+            tipo_abono_id INTEGER, clasificacion TEXT
+        );
+        INSERT INTO planes_pago VALUES (1, 'Netflix', 15.99, 15, 3, 'Gasto Recurrente', 'recurrente', 1);
+        INSERT INTO cuotas_pago VALUES (10, 1, 1, '{today}', NULL, NULL);
+        INSERT INTO transacciones VALUES (101, '{today}', -15.99, 'NETFLIX.COM', 3, 'Gasto Recurrente');
+        INSERT INTO transacciones VALUES (102, '{today}', -15.99, 'NETFLIX.COM', 3, 'Gasto Recurrente');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(mr, "DB_PATH", str(db_file))
+    lines = []
+    matched = mr.run_matching(days=2, dry_run=True, out=lines.append)
+    assert matched == 0
+    revisar_lines = [line for line in lines if line.startswith("REVISAR-MATCH")]
+    assert len(revisar_lines) == 2
+    assert any("MATCH-RESUMEN matcheadas=0 revisar=2 (dry-run)" in line for line in lines)

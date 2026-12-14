@@ -231,6 +231,7 @@ def run_matching(days=2, dry_run=False, out=None):
         cu_map = {c["id"]: c for c in cuotas}
         matched_tx, matched_cu = set(), set()
         n_match = 0
+        n_ambiguous = 0
 
         # Ejecutar en orden cronológico para que el catch-up encadene cuotas
         for tx in txs:
@@ -277,6 +278,7 @@ def run_matching(days=2, dry_run=False, out=None):
                               f"tiene {n_rival} transacciones candidatas — no se auto-marca")
                 out(f"REVISAR-MATCH tx#{tx['id']} {tx['fecha']} ${abs(tx['monto']):.2f} "
                     f"'{tx['desc'][:45]}' — {motivo}")
+                n_ambiguous += 1
 
         # Sugerencias con señal parcial para lo no matcheado
         cuotas_vivas = [c for c in cu_map.values() if c["id"] not in matched_cu]
@@ -302,7 +304,7 @@ def run_matching(days=2, dry_run=False, out=None):
 
         if not dry_run and n_match:
             conn.commit()
-        out(f"MATCH-RESUMEN matcheadas={n_match} revisar={n_revisar + sum(1 for t in txs if len(by_tx.get(t['id'], [])) > 1)}"
+        out(f"MATCH-RESUMEN matcheadas={n_match} revisar={n_revisar + n_ambiguous}"
             + (" (dry-run)" if dry_run else ""))
         return n_match
     finally:

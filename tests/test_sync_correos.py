@@ -425,3 +425,58 @@ def test_insert_transaction_and_google_dedup_in_memory():
     assert sc.google_tx_already_in_db(conn, "2026-11-10", 19.99, 12, "Google Play — Google AI Pro") is True
     assert sc.google_tx_already_in_db(conn, "2026-11-20", 19.99, 12, "Google Play — Google AI Pro") is False
     conn.close()
+
+
+def test_himalaya_subprocess_argv_no_shell(monkeypatch, tmp_path):
+    from datetime import date
+    from types import SimpleNamespace
+
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        if cmd[:3] == ["himalaya", "message", "read"]:
+            return SimpleNamespace(stdout="<#part type=text/html><p>Hola</p><#/part>", returncode=0)
+        if cmd[:3] == ["himalaya", "envelope", "list"]:
+            return SimpleNamespace(
+                stdout=(
+                    "| ID | FLAGS | SUBJECT | FROM | DATE |\n"
+                    "|---|---|---|---|---|\n"
+                    "| 42 | Seen | Compra | banco@test | 2026-11-10 12:00-06:00 |\n"
+                ),
+                returncode=0,
+            )
+        return SimpleNamespace(stdout="", returncode=0)
+
+    monkeypatch.setattr(sc.subprocess, "run", fake_run)
+
+    # 1. read_email passes exact argv list with shell=False (default)
+    body = sc.read_email(123, folder="Bancos/Compras; rm -rf /")
+    assert body == "Hola"
+    cmd, kwargs = calls[-1]
+    assert cmd == ["himalaya", "message", "read", "--folder", "Bancos/Compras; rm -rf /", "123"]
+    assert not kwargs.get("shell", False)
+
+    # 2. download_attachments passes exact argv list with shell=False
+    dl_dir = str(tmp_path / "dte dir; test")
+    sc.download_attachments(456, dl_dir, folder="INBOX")
+    cmd, kwargs = calls[-1]
+    assert cmd == [
+        "himalaya", "attachment", "download",
+        "--folder", "INBOX",
+        "--downloads-dir", dl_dir,
+        "456",
+    ]
+    assert not kwargs.get("shell", False)
+
+    # 3. _sweep_folder passes exact argv list with shell=False
+    found = sc._sweep_folder("Bancos", cutoff=date(2026, 11, 1), page_size=50, max_pages=1)
+    assert len(found) == 1 and found[0]["id"] == 42 and found[0]["folder"] == "Bancos"
+    cmd, kwargs = calls[-1]
+    assert cmd == [
+        "himalaya", "envelope", "list",
+        "--folder", "Bancos",
+        "--page-size", "50",
+        "--page", "1",
+    ]
+    assert not kwargs.get("shell", False)
