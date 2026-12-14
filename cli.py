@@ -169,7 +169,7 @@ def cmd_listar(args):
         q = args.buscar.strip()
         cols = ["descripcion", "categoria", "metodo_pago", "quien", "clasificacion"]
         mask = pd.concat(
-            [sub[c].astype(str).str.contains(q, case=False, na=False) for c in cols],
+            [sub[c].astype(str).str.contains(q, case=False, na=False, regex=False) for c in cols],
             axis=1,
         ).any(axis=1)
         sub = sub[mask]

@@ -62,3 +62,10 @@ def test_cli_read_command_matches_golden(seed_db_path, name, args):
     expected_raw = golden_file.read_text(encoding="utf-8")
     assert actual == json.loads(expected_raw)
     assert actual_raw == expected_raw
+
+
+def test_cli_listar_buscar_literal_regex_chars(seed_db_path):
+    # Metacharacters like '(' or '*' must be searched literally, never compiled as regex.
+    for query in ("(", "[abc", "OPENAI *"):
+        out = json.loads(_run_cli(seed_db_path, ["listar", "--buscar", query]))
+        assert out["ok"] is True

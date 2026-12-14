@@ -165,7 +165,7 @@ def render_transacciones(
         q = (local["search"] or "").strip()
         if q:
             mask = pd.concat(
-                [sub[c].astype(str).str.contains(q, case=False, na=False) for c in _SEARCH_COLS],
+                [sub[c].astype(str).str.contains(q, case=False, na=False, regex=False) for c in _SEARCH_COLS],
                 axis=1,
             ).any(axis=1)
             sub = sub[mask]
@@ -501,6 +501,10 @@ def render_transacciones(
         max_page = max(1, math.ceil(len(initial_rows) / rows_per_page))
         pagination["page"] = min(int(pagination.get("page") or 1), max_page)
 
+    def on_select(_=None):
+        local["selected_rows"] = list(table.selected or [])
+        update_bulk_buttons()
+
     with ui.element("div").classes("lm-card w-full mt-3 overflow-hidden"):
         table = ui.table(
             columns=columns,
@@ -508,6 +512,7 @@ def render_transacciones(
             row_key="id",
             selection="multiple",
             pagination=pagination,
+            on_select=on_select,
             on_pagination_change=lambda e: local.update({"pagination": dict(e.value or {})}),
         ).classes("lm-table w-full")
 
@@ -598,13 +603,6 @@ def render_transacciones(
             </q-td>
             """,
         )
-
-        def on_select(e):
-            local["selected_rows"] = list(table.selected or [])
-            update_bulk_buttons()
-
-        table.on("selection", on_select)
-        table.on("update:selected", on_select)
 
         def on_edit_row(e):
             if isinstance(e.args, dict):
